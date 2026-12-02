@@ -1,15 +1,21 @@
 package com.nightai.app
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -22,15 +28,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
 
 private val Gold = Color(0xFFD4AF37)
+private val Dark = Color(0xFF101010)
+private val Panel = Color(0xFF1B1B1B)
 
-data class ChatLine(val role: String, val text: String)
+data class ChatLine(
+    val role: String,
+    val text: String
+)
 
 class MainActivity : ComponentActivity() {
+
     private val permissionLauncher =
         registerForActivityResult(
             ActivityResultContracts.RequestMultiplePermissions()
@@ -39,13 +53,20 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val needed = arrayOf(
+        val permissions = mutableListOf(
             Manifest.permission.RECORD_AUDIO
         )
 
-        val missing = needed.filter {
-            ContextCompat.checkSelfPermission(this, it) !=
-                PackageManager.PERMISSION_GRANTED
+        if (Build.VERSION.SDK_INT >= 33) {
+            permissions.add(
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+        }
+
+        val missing = permissions.filter {
+            ContextCompat.checkSelfPermission(
+                this, it
+            ) != PackageManager.PERMISSION_GRANTED
         }
 
         if (missing.isNotEmpty()) {
@@ -53,20 +74,31 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            NightScreen()
+            NightHomeScreen()
         }
     }
 }
 
 @Composable
-private fun NightScreen() {
+private fun NightHomeScreen() {
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val api = remember { NightApi(context) }
 
+    var input by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var backgroundRunning by remember { mutableStateOf(false) }
+    var showSettings by remember {
+        mutableStateOf(!Config.isReady(context))
+    }
+
     val lines = remember {
         mutableStateListOf(
-            ChatLine("assistant", "नमस्ते! मैं NIGHT हूँ। आप क्या करना चाहते हैं?")
+            ChatLine(
+                "assistant",
+                "नमस्ते! मैं NIGHT हूँ। बोलिए, मैं आपकी क्या मदद कर सकता हूँ?"
+            )
         )
     }
 
@@ -78,196 +110,291 @@ private fun NightScreen() {
         mutableStateListOf<PendingAction>()
     }
 
-    var input by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var listening by remember { mutableStateOf(false) }
-    var handsFree by remember { mutableStateOf(false) }
-    var showSettings by remember {
-        mutableStateOf(!Config.isReady(context))
-    }
-
-    val sendMessageRef = remember {
-        mutableStateOf<(String) -> Unit>({})
-    }
-
-    val voice = remember {
-        VoiceController(context).apply {
-            onFinal = { spoken ->
-                input = spoken
-                scope.launch {
-                    sendMessageRef.value(spoken)
-                }
-            }
-
-            onListening = {
-                listening = it
-            }
-
-            onError = { error ->
-                lines.add(ChatLine("assistant", error))
-            }
-        }
-    }
-
     val listState = rememberLazyListState()
 
-    fun addLine(role: String, text: String) {
-        lines.add(ChatLine(role, text))
+    fun addMessage(role: String, message: String) {
+        lines.add(ChatLine(role, message))
+
         scope.launch {
-            listState.animateScrollToItem(lines.lastIndex)
+            listState.animateScrollToItem(
+                lines.lastIndex
+            )
         }
     }
 
-    sendMessageRef.value = { raw ->
-        val message = raw.trim()
+    fun sendMessage() {
+        val message = input.trim()
 
-        if (message.isNotBlank() && !busy) {
-            input = ""
-            addLine("user", message)
-            history.add("user" to message)
-            busy = true
-            voice.stopListening()
+        if (message.isBlank() || busy) return
 
-            scope.launch {
-                try {
-                    val result = api.chat(message, history.toList())
+        input = ""
+        addMessage("user", message)
+        history.add("user" to message)
+        busy = true
 
-                    addLine("assistant", result.reply)
-                    history.add("assistant" to result.reply)
-                    queue.addAll(result.actions)
-
-                    voice.speak(result.reply)
-                } catch (e: Exception) {
-                    addLine(
-                        "assistant",
-                        e.message ?: "सर्वर से संपर्क नहीं हो पाया।"
-                    )
-                } finally {
-                    busy = false
-                }
-            }
-        }
-    }
-
-    fun runAction(action: PendingAction) {
         scope.launch {
             try {
-                val result = if (action.where == "server") {
-                    api.executeServerAction(action)
-                } else {
-                    DeviceActions.run(
-                        context,
-                        action.name,
-                        action.args
-                    )
-                }
-
-                addLine("assistant", result)
-            } catch (e: Exception) {
-                addLine(
-                    "assistant",
-                    e.message ?: "कार्रवाई नहीं हो पाई।"
+                val result = api.chat(
+                    message,
+                    history.toList()
                 )
+
+                addMessage("assistant", result.reply)
+                history.add("assistant" to result.reply)
+
+                queue.addAll(result.actions)
+
+            } catch (e: Exception) {
+                addMessage(
+                    "assistant",
+                    e.message ?: "Server से संपर्क नहीं हो पाया।"
+                )
+            } finally {
+                busy = false
             }
         }
     }
 
-    fun toggleMic() {
-        if (listening) {
-            voice.stopListening()
-        } else {
-            voice.startListening()
+    fun startBackgroundVoice() {
+
+        if (!Config.isReady(context)) {
+            showSettings = true
+            return
         }
+
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (!granted) {
+            addMessage(
+                "assistant",
+                "पहले Microphone permission दें।"
+            )
+            return
+        }
+
+        val intent = Intent(
+            context,
+            NightVoiceService::class.java
+        )
+
+        ContextCompat.startForegroundService(
+            context,
+            intent
+        )
+
+        backgroundRunning = true
     }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            voice.destroy()
-        }
+    fun stopBackgroundVoice() {
+
+        val intent = Intent(
+            context,
+            NightVoiceService::class.java
+        )
+
+        context.stopService(intent)
+        backgroundRunning = false
     }
 
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = Gold,
-            background = Color(0xFF101010),
-            surface = Color(0xFF1B1B1B)
+            background = Dark,
+            surface = Panel
         )
     ) {
+
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = Color(0xFF101010)
+            color = Dark
         ) {
+
             Column(
-                Modifier
+                modifier = Modifier
                     .fillMaxSize()
-                    .padding(12.dp)
+                    .padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
+
+                // TOP BAR
+
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+
                     Text(
                         "NIGHT AI",
                         color = Gold,
-                        style = MaterialTheme.typography.headlineSmall
+                        fontSize = 25.sp,
+                        fontWeight = FontWeight.Bold
                     )
 
                     Spacer(Modifier.weight(1f))
 
                     IconButton(
-                        onClick = { showSettings = true }
+                        onClick = {
+                            showSettings = true
+                        }
                     ) {
                         Icon(
                             Icons.Default.Settings,
-                            "सेटिंग",
+                            contentDescription = "Settings",
                             tint = Gold
                         )
                     }
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.height(18.dp))
+
+                // MAIN VOICE CIRCLE
+
+                Box(
+                    modifier = Modifier
+                        .size(190.dp)
+                        .background(
+                            Color(0xFF292315),
+                            CircleShape
+                        )
+                        .clickable {
+                            if (backgroundRunning) {
+                                stopBackgroundVoice()
+                            } else {
+                                startBackgroundVoice()
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+
+                    Box(
+                        modifier = Modifier
+                            .size(145.dp)
+                            .background(
+                                Color(0xFF3A3018),
+                                CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+
+                        Icon(
+                            imageVector =
+                                if (backgroundRunning)
+                                    Icons.Default.Stop
+                                else
+                                    Icons.Default.Mic,
+
+                            contentDescription = "Voice",
+
+                            tint = Gold,
+
+                            modifier = Modifier.size(64.dp)
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                Text(
+                    if (backgroundRunning)
+                        "NIGHT VOICE ACTIVE"
+                    else
+                        "TAP TO START VOICE",
+
+                    color = Gold,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Text(
+                    "आप बोलकर NIGHT से बात कर सकते हैं",
+                    color = Color.LightGray,
+                    fontSize = 12.sp
+                )
+
+                Spacer(Modifier.height(18.dp))
+
+                // BACKGROUND STATUS
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Panel,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+
                     Text(
-                        "हैंड्स-फ्री बातचीत",
-                        color = Color.LightGray,
+                        if (backgroundRunning)
+                            "Background Voice चालू है"
+                        else
+                            "Background Voice बंद है",
+
+                        color = Color.White,
                         modifier = Modifier.weight(1f)
                     )
 
-                    Switch(
-                        checked = handsFree,
-                        onCheckedChange = {
-                            handsFree = it
-                            voice.handsFree = it
-
-                            if (it && !listening && !busy) {
-                                toggleMic()
+                    TextButton(
+                        onClick = {
+                            if (backgroundRunning) {
+                                stopBackgroundVoice()
+                            } else {
+                                startBackgroundVoice()
                             }
                         }
-                    )
+                    ) {
+                        Text(
+                            if (backgroundRunning)
+                                "STOP"
+                            else
+                                "START",
+                            color = Gold
+                        )
+                    }
                 }
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(14.dp))
+
+                // CHAT HISTORY
 
                 LazyColumn(
-                    Modifier
+                    modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
                     state = listState,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement =
+                        Arrangement.spacedBy(8.dp)
                 ) {
+
                     items(lines) { line ->
+
                         Surface(
-                            color = if (line.role == "user") {
+                            modifier = Modifier.fillMaxWidth(),
+                            color = if (line.role == "user")
                                 Color(0xFF292315)
-                            } else {
-                                Color(0xFF1B1B1B)
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            else
+                                Panel,
+                            shape = RoundedCornerShape(14.dp)
                         ) {
-                            Column(Modifier.padding(12.dp)) {
+
+                            Column(
+                                modifier = Modifier.padding(12.dp)
+                            ) {
+
                                 Text(
-                                    if (line.role == "user") "तुम" else "NIGHT",
+                                    if (line.role == "user")
+                                        "YOU"
+                                    else
+                                        "NIGHT",
+
                                     color = Gold,
-                                    style = MaterialTheme.typography.labelMedium
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
                                 )
 
                                 Text(
@@ -281,74 +408,104 @@ private fun NightScreen() {
 
                 if (busy) {
                     LinearProgressIndicator(
-                        Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth(),
                         color = Gold
                     )
                 }
 
-                if (listening) {
-                    Text(
-                        "सुन रहा हूँ…",
-                        color = Gold,
-                        style = MaterialTheme.typography.bodySmall
-                    )
+                Spacer(Modifier.height(8.dp))
+
+                // TYPING BOX
+
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = {
+                        input = it
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = {
+                        Text("NIGHT को कुछ लिखकर बताएं...")
+                    },
+                    maxLines = 3,
+                    shape = RoundedCornerShape(18.dp)
+                )
+
+                // OPTIONS APPEAR AFTER TYPING
+
+                AnimatedVisibility(
+                    visible = input.isNotBlank()
+                ) {
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        horizontalArrangement =
+                            Arrangement.spacedBy(8.dp)
+                    ) {
+
+                        Button(
+                            onClick = {
+                                sendMessage()
+                            },
+                            enabled = !busy,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Gold
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+
+                            Icon(
+                                Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Chat"
+                            )
+
+                            Spacer(Modifier.width(6.dp))
+
+                            Text(
+                                "CHAT",
+                                color = Color.Black
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                input = ""
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                "CLEAR",
+                                color = Gold
+                            )
+                        }
+                    }
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        modifier = Modifier.weight(1f),
-                        placeholder = {
-                            Text("NIGHT से बात करें…")
-                        },
-                        maxLines = 3
-                    )
-
-                    IconButton(
-                        onClick = {
-                            voice.stopSpeaking()
-                            toggleMic()
-                        }
-                    ) {
-                        Icon(
-                            if (listening) Icons.Default.Stop
-                            else Icons.Default.Mic,
-                            "आवाज़",
-                            tint = Gold
-                        )
-                    }
-
-                    IconButton(
-                        onClick = {
-                            sendMessageRef.value(input)
-                        }
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.Send,
-                            "भेजें",
-                            tint = Gold
-                        )
-                    }
-                }
+                Spacer(Modifier.height(6.dp))
 
                 Text(
-                    "कॉल और संदेश जैसे काम आपकी पुष्टि के बाद ही होंगे।",
+                    "NIGHT AI • Voice Assistant",
                     color = Color.Gray,
-                    style = MaterialTheme.typography.bodySmall
+                    fontSize = 11.sp
                 )
             }
+
+            // ACTION CONFIRMATION
 
             val current = queue.firstOrNull()
 
             if (current != null) {
+
                 AlertDialog(
                     onDismissRequest = {
                         queue.removeAt(0)
                     },
+
                     title = {
                         Text("NIGHT पुष्टि चाहता है")
                     },
+
                     text = {
                         Text(
                             DeviceActions.describe(
@@ -358,25 +515,51 @@ private fun NightScreen() {
                             )
                         )
                     },
+
                     confirmButton = {
                         TextButton(
                             onClick = {
+
                                 queue.removeAt(0)
-                                runAction(current)
+
+                                scope.launch {
+                                    try {
+                                        val result =
+                                            if (current.where == "server") {
+                                                api.executeServerAction(current)
+                                            } else {
+                                                DeviceActions.run(
+                                                    context,
+                                                    current.name,
+                                                    current.args
+                                                )
+                                            }
+
+                                        addMessage(
+                                            "assistant",
+                                            result
+                                        )
+
+                                    } catch (e: Exception) {
+                                        addMessage(
+                                            "assistant",
+                                            e.message ?: "काम पूरा नहीं हुआ।"
+                                        )
+                                    }
+                                }
                             }
                         ) {
                             Text("हाँ, करो")
                         }
                     },
+
                     dismissButton = {
                         TextButton(
                             onClick = {
                                 queue.removeAt(0)
-                                lines.add(
-                                    ChatLine(
-                                        "assistant",
-                                        "ठीक है, रद्द कर दिया।"
-                                    )
+                                addMessage(
+                                    "assistant",
+                                    "ठीक है, रद्द कर दिया।"
                                 )
                             }
                         ) {
@@ -386,13 +569,20 @@ private fun NightScreen() {
                 )
             }
 
+            // SETTINGS
+
             if (showSettings) {
+
                 var url by remember {
-                    mutableStateOf(Config.serverUrl(context))
+                    mutableStateOf(
+                        Config.serverUrl(context)
+                    )
                 }
 
                 var token by remember {
-                    mutableStateOf(Config.token(context))
+                    mutableStateOf(
+                        Config.token(context)
+                    )
                 }
 
                 AlertDialog(
@@ -401,25 +591,33 @@ private fun NightScreen() {
                             showSettings = false
                         }
                     },
+
                     title = {
-                        Text("सर्वर सेटिंग")
+                        Text("NIGHT Server Settings")
                     },
+
                     text = {
                         Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement =
+                                Arrangement.spacedBy(8.dp)
                         ) {
+
                             OutlinedTextField(
-                                url,
-                                { url = it },
+                                value = url,
+                                onValueChange = {
+                                    url = it
+                                },
                                 label = {
-                                    Text("सर्वर URL (https://...)")
+                                    Text("Server URL")
                                 },
                                 singleLine = true
                             )
 
                             OutlinedTextField(
-                                token,
-                                { token = it },
+                                value = token,
+                                onValueChange = {
+                                    token = it
+                                },
                                 label = {
                                     Text("APP_TOKEN")
                                 },
@@ -427,17 +625,23 @@ private fun NightScreen() {
                             )
                         }
                     },
+
                     confirmButton = {
                         TextButton(
                             onClick = {
-                                Config.save(context, url, token)
+
+                                Config.save(
+                                    context,
+                                    url,
+                                    token
+                                )
 
                                 if (Config.isReady(context)) {
                                     showSettings = false
                                 }
                             }
                         ) {
-                            Text("सेव")
+                            Text("SAVE")
                         }
                     }
                 )
