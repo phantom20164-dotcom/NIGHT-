@@ -3,7 +3,6 @@ package com.nightai.app
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,10 +28,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.graphicsLayer
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -149,16 +148,7 @@ private fun NightHome() {
     var showSettings by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf("NIGHT तैयार है") }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            startVoice()
-        } else {
-            statusText = "Voice के लिए Microphone permission जरूरी है"
-        }
-    }
-
+    // FIX: startVoice() को permissionLauncher से पहले define किया गया है
     fun startVoice() {
         try {
             val i = Intent(context, NightVoiceService::class.java).apply {
@@ -170,6 +160,16 @@ private fun NightHome() {
         } catch (_: Exception) {
             listening = false
             statusText = "Voice शुरू नहीं हो पाया"
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startVoice()
+        } else {
+            statusText = "Voice के लिए Microphone permission जरूरी है"
         }
     }
 
@@ -548,5 +548,4 @@ private fun NightHome() {
                 },
                 confirmButton = {
                     TextButton(onClick = {
-                        Config.save(context, url, token)
-                        showSettings =
+                        Config.save(conte
