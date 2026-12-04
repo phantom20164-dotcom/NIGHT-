@@ -6,7 +6,6 @@ import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import java.util.Locale
 
 class VoiceListener(
     private val context: Context,
@@ -18,7 +17,7 @@ class VoiceListener(
 
     fun start() {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            onError("फोन में Voice Recognition उपलब्ध नहीं है।")
+            onError("Voice Recognition उपलब्ध नहीं है।")
             return
         }
 
@@ -36,14 +35,13 @@ class VoiceListener(
                 override fun onEndOfSpeech() {}
 
                 override fun onError(error: Int) {
-                    onError("आवाज़ समझने में समस्या हुई। दोबारा कोशिश करें।")
+                    onError("आवाज़ पहचानने में समस्या हुई।")
                 }
 
                 override fun onResults(results: Bundle?) {
                     val words = results?.getStringArrayList(
                         SpeechRecognizer.RESULTS_RECOGNITION
                     )
-
                     words?.firstOrNull()?.let(onResult)
                 }
 
@@ -52,7 +50,9 @@ class VoiceListener(
             }
         )
 
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        val intent = Intent(
+            RecognizerIntent.ACTION_RECOGNIZE_SPEECH
+        ).apply {
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
@@ -66,8 +66,8 @@ class VoiceListener(
                 "hi-IN"
             )
             putExtra(
-                RecognizerIntent.EXTRA_PARTIAL_RESULTS,
-                false
+                RecognizerIntent.EXTRA_SUPPORTED_LANGUAGES,
+                arrayListOf("hi-IN", "en-IN")
             )
         }
 
@@ -75,7 +75,6 @@ class VoiceListener(
     }
 
     fun stop() {
-        recognizer?.stopListening()
         recognizer?.destroy()
         recognizer = null
     }
