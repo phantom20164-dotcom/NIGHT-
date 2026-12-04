@@ -1,40 +1,29 @@
 package com.nightai.app
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AttachFile
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.launch
@@ -42,88 +31,155 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent {
-            NightHome()
-        }
+        setContent { NightScreen() }
     }
 }
 
-private data class ChatLine(
-    val role: String,
-    val text: String
-)
+private data class ChatLine(val role: String, val text: String)
 
-private val Gold = Color(0xFFE0B94F)
-private val Dark = Color(0xFF05070C)
+private val Gold = Color(0xFFD4AF37)
 
 @Composable
-private fun NightHome() {
-
+private fun NightScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val api = remember { NightApi(context) }
+    val offline = remember { OfflineAssistant(context) }
+    val voice = remember { VoiceController(context) }
 
-    val messages = remember {
-        mutableStateListOf<ChatLine>()
-    }
-
-    var input by remember { mutableStateOf("") }
-    var listening by remember { mutableStateOf(false) }
-    var chatOpen by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(false) }
-    var selectedFile by remember { mutableStateOf<Uri?>(null) }
-
-    val filePicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent()
-    ) { uri ->
-        selectedFile = uri
-    }
-
-    val permissionLauncher =
-        rememberLauncherForActivityResult(
-            ActivityResultContracts.RequestPermission()
-        ) { granted ->
-
-            if (granted) {
-                if (Config.isReady(context)) {
-
-                    val serviceIntent = Intent(
-                        context,
-                        NightVoiceService::class.java
-                    ).setAction(
-                        NightVoiceService.ACTION_START
-                    )
-
-                    ContextCompat.startForegroundService(
-                        context,
-                        serviceIntent
-                    )
-
-                    listening = true
-
-                } else {
-                    showSettings = true
-                }
+    val lines = remember {
+        mutableStateListOf<ChatLine>().apply {
+            offline.getHistory().forEach {
+                add(ChatLine(it.first, it.second))
+            }
+            if (isEmpty()) {
+                add(ChatLine("assistant", "नमस्ते! मैं NIGHT हूँ।"))
             }
         }
+    }
 
-    fun toggleVoice() {
+    val queue = remember { mutableStateListOf<PendingAction>() }
+    val listState = rememberLazyListState()
 
-        chatOpen = true
+    var input by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var listening by remember { mutableStateOf(false) }
+    var handsFree by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(!Config.isReady(context)) }
 
-        if (listening) {
+    DisposableEffect(Unit) {
+        onDispose { voice.destroy() }
+    }
 
-            context.stopService(
-                Intent(context, NightVoiceService::class.java)
-            )
+    LaunchedEffect(lines.size) {
+        if (lines.isNotEmpty()) {
+            listState.animateScrollToItem(lines.size - 1)
+        }
+    }
 
-            listening = false
+    val permLauncher =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestMultiplePermissions()
+        ) {}
+
+    LaunchedEffect(Unit) {
+        val wanted = arrayOf(
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.READ_CONTACTS,
+            Manifest.permission.CALL_PHONE
+        )
+
+        val missing = wanted.filter {
+            ContextCompat.checkSelfPermission(context, it) !=
+                PackageManager.PERMISSION_GRANTED
+        }
+
+        if (missing.isNotEmpty()) {
+            permLauncher.launch(missing.toTypedArray())
+        }
+    }
+
+    fun runAction(a: PendingAction) {
+        if (a.where == "server") {
+            scope.launch {
+                try {
+                    lines.add(
+                        ChatLine(
+                            "assistant",
+                            "✅ " + api.executeServerAction(a)
+                        )
+                    )
+                } catch (e: Exception) {
+                    lines.add(
+                        ChatLine(
+                            "assistant",
+                            "⚠️ " + (e.message ?: "कार्रवाई नहीं हो पाई")
+                        )
+                    )
+                }
+            }
+        } else {
+            val msg = DeviceActions.run(context, a.name, a.args)
+            if (msg.isNotBlank()) {
+                lines.add(ChatLine("assistant", msg))
+            }
+        }
+    }
+
+    fun sendMessage(text: String) {
+        val message = text.trim()
+
+        if (message.isEmpty() || busy) return
+
+        lines.add(ChatLine("user", message))
+        input = ""
+
+        // बिना सर्वर के Offline Mode
+        if (!Config.isReady(context)) {
+            val reply = offline.reply(message)
+            lines.add(ChatLine("assistant", reply))
+            voice.speak(reply)
             return
         }
 
-        if (!Config.isReady(context)) {
-            showSettings = true
+        val history = lines.drop(1).map {
+            it.role to it.text
+        }
+
+        busy = true
+
+        scope.launch {
+            try {
+                val res = api.chat(message, history)
+
+                lines.add(ChatLine("assistant", res.reply))
+                voice.speak(res.reply)
+
+                val (auto, ask) = res.actions.partition {
+                    it.where == "device" &&
+                        it.name in DeviceActions.AUTO
+                }
+
+                auto.forEach { runAction(it) }
+                queue.addAll(ask)
+
+            } catch (e: Exception) {
+
+                // Online connection fail होने पर Offline जवाब
+                val reply = offline.reply(message)
+
+                lines.add(ChatLine("assistant", reply))
+                voice.speak(reply)
+
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun toggleMic() {
+        if (listening) {
+            voice.stopListening()
             return
         }
 
@@ -133,490 +189,241 @@ private fun NightHome() {
                 Manifest.permission.RECORD_AUDIO
             ) != PackageManager.PERMISSION_GRANTED
         ) {
-            permissionLauncher.launch(
-                Manifest.permission.RECORD_AUDIO
+            permLauncher.launch(
+                arrayOf(Manifest.permission.RECORD_AUDIO)
             )
             return
         }
 
-        try {
-            val serviceIntent = Intent(
-                context,
-                NightVoiceService::class.java
-            ).setAction(
-                NightVoiceService.ACTION_START
-            )
-
-            ContextCompat.startForegroundService(
-                context,
-                serviceIntent
-            )
-
-            listening = true
-
-        } catch (e: Exception) {
-            listening = false
-        }
+        voice.startListening()
     }
 
-    fun sendMessage() {
-
-        val message = input.trim()
-
-        if (message.isEmpty() || busy) return
-
-        if (!Config.isReady(context)) {
-            showSettings = true
-            return
-        }
-
-        messages.add(
-            ChatLine("user", message)
-        )
-
-        input = ""
-        busy = true
-
-        scope.launch {
-            try {
-
-                val history = messages
-                    .dropLast(1)
-                    .map {
-                        it.role to it.text
-                    }
-
-                val result = api.chat(
-                    message,
-                    history
-                )
-
-                messages.add(
-                    ChatLine(
-                        "assistant",
-                        result.reply
-                    )
-                )
-
-                result.actions.forEach { action ->
-                    messages.add(
-                        ChatLine(
-                            "assistant",
-                            "इस काम के लिए पुष्टि आवश्यक है: ${action.name}"
-                        )
-                    )
-                }
-
-            } catch (e: Exception) {
-
-                messages.add(
-                    ChatLine(
-                        "assistant",
-                        "कनेक्शन में दिक्कत है। कृपया दोबारा कोशिश करें।"
-                    )
-                )
-
-            } finally {
-                busy = false
-            }
+    SideEffect {
+        voice.handsFree = handsFree
+        voice.onPartial = { input = it }
+        voice.onFinal = { sendMessage(it) }
+        voice.onListening = { listening = it }
+        voice.onError = {
+            lines.add(ChatLine("assistant", "⚠️ $it"))
         }
     }
-
-    // ROBOTIC ORB COLORS
-
-    val orbTargetColor = when {
-        busy -> Color(0xFFB34DFF)
-        listening -> Color(0xFF00E5FF)
-        else -> Color(0xFF167BFF)
-    }
-
-    val orbColor by animateColorAsState(
-        targetValue = orbTargetColor,
-        animationSpec = tween(1000),
-        label = "night-orb-color"
-    )
-
-    // ROBOTIC PULSE ANIMATION
-
-    val transition = rememberInfiniteTransition(
-        label = "night-orb-animation"
-    )
-
-    val orbScale by transition.animateFloat(
-        initialValue = 0.97f,
-        targetValue = if (listening || busy) 1.12f else 1.025f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = if (listening || busy) 700 else 2400,
-                easing = FastOutSlowInEasing
-            ),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "night-orb-scale"
-    )
 
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = Gold,
-            background = Dark,
-            surface = Color(0xFF171B25),
-            onSurface = Color.White
+            background = Color(0xFF090909),
+            surface = Color(0xFF171717),
+            onSurface = Color(0xFFF5F5F5)
         )
     ) {
-
         Column(
-            modifier = Modifier
+            Modifier
                 .fillMaxSize()
-                .background(Dark)
+                .background(Color(0xFF090909))
                 .systemBarsPadding()
-                .padding(horizontal = 18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(16.dp)
         ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "NIGHT",
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = Gold
+                    )
+                    Text(
+                        "Offline AI Assistant",
+                        color = Color.LightGray
+                    )
+                }
 
-            // HIDDEN TOP OPTIONS
-
-            AnimatedVisibility(
-                visible = chatOpen
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.End
-                ) {
-
-                    IconButton(
-                        onClick = {
-                            showSettings = true
-                        }
-                    ) {
-                        Icon(
-                            Icons.Default.Settings,
-                            contentDescription = "Settings",
-                            tint = orbColor
-                        )
-                    }
-
-                    IconButton(
-                        onClick = {
-                            chatOpen = false
-                        }
-                    ) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = "Close",
-                            tint = Color.White
-                        )
-                    }
+                IconButton(onClick = { showSettings = true }) {
+                    Icon(
+                        Icons.Default.Settings,
+                        "सेटिंग",
+                        tint = Gold
+                    )
                 }
             }
 
-            Spacer(
-                Modifier.weight(1f)
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "हैंड्स-फ्री बातचीत",
+                    color = Color.LightGray,
+                    modifier = Modifier.weight(1f)
+                )
 
-            // MAIN ROBOTIC ENERGY CIRCLE
+                Switch(
+                    checked = handsFree,
+                    onCheckedChange = {
+                        handsFree = it
+                        voice.handsFree = it
+                        if (it && !listening && !busy) toggleMic()
+                    }
+                )
+            }
 
-            Box(
-                modifier = Modifier
-                    .size(270.dp)
-                    .scale(orbScale)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                orbColor.copy(alpha = 0.80f),
-                                orbColor.copy(alpha = 0.30f),
-                                Color.Transparent
+            Spacer(Modifier.height(8.dp))
+
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth(),
+                state = listState,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(lines) { line ->
+                    Surface(
+                        color = if (line.role == "user")
+                            Color(0xFF292315)
+                        else
+                            Color(0xFF1B1B1B),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(
+                                if (line.role == "user") "तुम" else "NIGHT",
+                                color = Gold,
+                                style = MaterialTheme.typography.labelMedium
                             )
-                        ),
-                        CircleShape
-                    )
-                    .clickable {
-                        toggleVoice()
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-
-                Box(
-                    modifier = Modifier
-                        .size(205.dp)
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = 0.95f),
-                                    orbColor.copy(alpha = 0.90f),
-                                    Color(0xFF06101E),
-                                    Dark
-                                )
-                            ),
-                            CircleShape
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-
-                    Box(
-                        modifier = Modifier
-                            .size(150.dp)
-                            .background(
-                                Brush.radialGradient(
-                                    colors = listOf(
-                                        orbColor.copy(alpha = 0.85f),
-                                        Color(0xFF07101B)
-                                    )
-                                ),
-                                CircleShape
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-
-                        Icon(
-                            imageVector = if (listening) {
-                                Icons.Default.Stop
-                            } else {
-                                Icons.Default.Mic
-                            },
-                            contentDescription = "NIGHT Voice",
-                            tint = Color.White,
-                            modifier = Modifier.size(65.dp)
-                        )
+                            Text(line.text, color = Color.White)
+                        }
                     }
                 }
             }
 
-            Spacer(
-                Modifier.height(30.dp)
-            )
+            if (busy) {
+                LinearProgressIndicator(
+                    Modifier.fillMaxWidth(),
+                    color = Gold
+                )
+            }
 
-            Text(
-                text = when {
-                    busy -> "सोच रहा हूँ…"
-                    listening -> "सुन रहा हूँ…"
-                    else -> "NIGHT AI"
-                },
-                color = orbColor,
-                style = MaterialTheme.typography.titleLarge,
-                textAlign = TextAlign.Center
-            )
+            if (listening) {
+                Text("सुन रहा हूँ…", color = Gold)
+            }
 
-            Spacer(
-                Modifier.height(12.dp)
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("NIGHT से बात करें…") },
+                    maxLines = 3
+                )
 
-            Text(
-                text = if (chatOpen) {
-                    "बातचीत के विकल्प खुले हैं"
-                } else {
-                    "शुरू करने के लिए Circle पर टैप करें"
-                },
-                color = Color.LightGray,
-                textAlign = TextAlign.Center
-            )
-
-            // CHAT OPTIONS ONLY AFTER CIRCLE TAP
-
-            AnimatedVisibility(
-                visible = chatOpen
-            ) {
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 22.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                IconButton(
+                    onClick = {
+                        voice.stopSpeaking()
+                        toggleMic()
+                    }
                 ) {
-
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 190.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-
-                        items(messages) { line ->
-
-                            Surface(
-                                color = if (line.role == "user") {
-                                    Color(0xFF15354B)
-                                } else {
-                                    Color(0xFF1B1B1B)
-                                },
-                                shape = RoundedCornerShape(14.dp)
-                            ) {
-
-                                Text(
-                                    text = line.text,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(12.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = input,
-                        onValueChange = {
-                            input = it
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = {
-                            Text("यहाँ लिखें…")
-                        },
-                        maxLines = 3,
-                        shape = RoundedCornerShape(18.dp)
+                    Icon(
+                        if (listening)
+                            Icons.Default.Stop
+                        else
+                            Icons.Default.Mic,
+                        "आवाज़",
+                        tint = Gold
                     )
+                }
 
-                    AnimatedVisibility(
-                        visible = input.isNotBlank()
-                    ) {
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-
-                            OutlinedButton(
-                                onClick = {
-                                    filePicker.launch("*/*")
-                                },
-                                modifier = Modifier.weight(1f)
-                            ) {
-
-                                Icon(
-                                    Icons.Default.AttachFile,
-                                    contentDescription = null
-                                )
-
-                                Spacer(
-                                    Modifier.width(5.dp)
-                                )
-
-                                Text("File")
-                            }
-
-                            Button(
-                                onClick = {
-                                    sendMessage()
-                                },
-                                enabled = !busy,
-                                modifier = Modifier.weight(1f)
-                            ) {
-
-                                Icon(
-                                    Icons.Default.Send,
-                                    contentDescription = null
-                                )
-
-                                Spacer(
-                                    Modifier.width(5.dp)
-                                )
-
-                                Text("Send")
-                            }
-                        }
-                    }
-
-                    selectedFile?.let {
-                        Text(
-                            "File चुनी गई",
-                            color = orbColor
-                        )
-                    }
-
-                    if (busy) {
-                        LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth(),
-                            color = orbColor
-                        )
-                    }
+                IconButton(onClick = { sendMessage(input) }) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.Send,
+                        "भेजें",
+                        tint = Gold
+                    )
                 }
             }
 
-            Spacer(
-                Modifier.weight(1f)
-            )
-
             Text(
-                "NIGHT AI",
-                color = Color.DarkGray,
-                modifier = Modifier.padding(bottom = 14.dp)
+                "NIGHT Offline Mode में भी उपलब्ध है।",
+                color = Color.Gray,
+                style = MaterialTheme.typography.bodySmall
             )
         }
 
-        // SETTINGS DIALOG
+        val current = queue.firstOrNull()
+
+        if (current != null) {
+            AlertDialog(
+                onDismissRequest = { queue.removeAt(0) },
+                title = { Text("NIGHT पुष्टि चाहता है") },
+                text = {
+                    Text(
+                        DeviceActions.describe(
+                            context,
+                            current.name,
+                            current.args
+                        )
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            queue.removeAt(0)
+                            runAction(current)
+                        }
+                    ) {
+                        Text("हाँ, करो")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            queue.removeAt(0)
+                            lines.add(
+                                ChatLine(
+                                    "assistant",
+                                    "ठीक है, रद्द कर दिया।"
+                                )
+                            )
+                        }
+                    ) {
+                        Text("नहीं")
+                    }
+                }
+            )
+        }
 
         if (showSettings) {
-
             var url by remember {
-                mutableStateOf(
-                    Config.serverUrl(context)
-                )
+                mutableStateOf(Config.serverUrl(context))
             }
-
             var token by remember {
-                mutableStateOf(
-                    Config.token(context)
-                )
+                mutableStateOf(Config.token(context))
             }
 
             AlertDialog(
                 onDismissRequest = {
                     showSettings = false
                 },
-                title = {
-                    Text("Server Settings")
-                },
+                title = { Text("सर्वर सेटिंग") },
                 text = {
-
                     Column(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-
                         OutlinedTextField(
-                            value = url,
-                            onValueChange = {
-                                url = it
-                            },
-                            label = {
-                                Text("Server URL")
-                            },
+                            url,
+                            { url = it },
+                            label = { Text("सर्वर URL") },
                             singleLine = true
                         )
-
                         OutlinedTextField(
-                            value = token,
-                            onValueChange = {
-                                token = it
-                            },
-                            label = {
-                                Text("APP_TOKEN")
-                            },
+                            token,
+                            { token = it },
+                            label = { Text("APP_TOKEN") },
                             singleLine = true
                         )
                     }
                 },
                 confirmButton = {
-
                     TextButton(
                         onClick = {
-                            Config.save(
-                                context,
-                                url,
-                                token
-                            )
-
+                            Config.save(context, url, token)
                             showSettings = false
                         }
                     ) {
-                        Text("Save")
-                    }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = {
-                            showSettings = false
-                        }
-                    ) {
-                        Text("Cancel")
+                        Text("सेव")
                     }
                 }
             )
