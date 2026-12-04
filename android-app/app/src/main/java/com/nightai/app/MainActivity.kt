@@ -10,12 +10,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -25,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
@@ -45,17 +42,23 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { NightHome() }
+        setContent {
+            NightHome()
+        }
     }
 }
 
-private data class ChatLine(val role: String, val text: String)
+private data class ChatLine(
+    val role: String,
+    val text: String
+)
 
 private val Gold = Color(0xFFE0B94F)
-private val Dark = Color(0xFF080808)
+private val Dark = Color(0xFF05070C)
 
 @Composable
 private fun NightHome() {
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val api = remember { NightApi(context) }
@@ -68,8 +71,7 @@ private fun NightHome() {
     var listening by remember { mutableStateOf(false) }
     var chatOpen by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(!Config.isReady(context)) }
-    var backgroundVoice by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     var selectedFile by remember { mutableStateOf<Uri?>(null) }
 
     val filePicker = rememberLauncherForActivityResult(
@@ -82,44 +84,85 @@ private fun NightHome() {
         rememberLauncherForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->
+
             if (granted) {
-                val serviceIntent = Intent(context, NightVoiceService::class.java)
-                ContextCompat.startForegroundService(context, serviceIntent)
-                listening = true
+                if (Config.isReady(context)) {
+
+                    val serviceIntent = Intent(
+                        context,
+                        NightVoiceService::class.java
+                    ).setAction(
+                        NightVoiceService.ACTION_START
+                    )
+
+                    ContextCompat.startForegroundService(
+                        context,
+                        serviceIntent
+                    )
+
+                    listening = true
+
+                } else {
+                    showSettings = true
+                }
             }
         }
 
-    val pulse = rememberInfiniteTransition(label = "voice-pulse")
-    val pulseScale by pulse.animateFloat(
-        initialValue = 1f,
-        targetValue = if (listening) 1.13f else 1.045f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1100, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "circle-scale"
-    )
-
     fun toggleVoice() {
+
+        chatOpen = true
+
         if (listening) {
-            context.stopService(Intent(context, NightVoiceService::class.java))
+
+            context.stopService(
+                Intent(context, NightVoiceService::class.java)
+            )
+
             listening = false
-        } else {
-            if (ContextCompat.checkSelfPermission(
-                    context, Manifest.permission.RECORD_AUDIO
-                ) != PackageManager.PERMISSION_GRANTED
-            ) {
-                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            } else {
-                val serviceIntent = Intent(context, NightVoiceService::class.java)
-                ContextCompat.startForegroundService(context, serviceIntent)
-                listening = true
-            }
+            return
+        }
+
+        if (!Config.isReady(context)) {
+            showSettings = true
+            return
+        }
+
+        if (
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            permissionLauncher.launch(
+                Manifest.permission.RECORD_AUDIO
+            )
+            return
+        }
+
+        try {
+            val serviceIntent = Intent(
+                context,
+                NightVoiceService::class.java
+            ).setAction(
+                NightVoiceService.ACTION_START
+            )
+
+            ContextCompat.startForegroundService(
+                context,
+                serviceIntent
+            )
+
+            listening = true
+
+        } catch (e: Exception) {
+            listening = false
         }
     }
 
     fun sendMessage() {
+
         val message = input.trim()
+
         if (message.isEmpty() || busy) return
 
         if (!Config.isReady(context)) {
@@ -127,17 +170,33 @@ private fun NightHome() {
             return
         }
 
-        messages.add(ChatLine("user", message))
+        messages.add(
+            ChatLine("user", message)
+        )
+
         input = ""
         busy = true
 
         scope.launch {
             try {
-                val history = messages.dropLast(1).map {
-                    it.role to it.text
-                }
-                val result = api.chat(message, history)
-                messages.add(ChatLine("assistant", result.reply))
+
+                val history = messages
+                    .dropLast(1)
+                    .map {
+                        it.role to it.text
+                    }
+
+                val result = api.chat(
+                    message,
+                    history
+                )
+
+                messages.add(
+                    ChatLine(
+                        "assistant",
+                        result.reply
+                    )
+                )
 
                 result.actions.forEach { action ->
                     messages.add(
@@ -147,27 +206,64 @@ private fun NightHome() {
                         )
                     )
                 }
+
             } catch (e: Exception) {
+
                 messages.add(
                     ChatLine(
                         "assistant",
-                        "कनेक्शन में दिक्कत: ${e.message ?: "फिर कोशिश करें।"}"
+                        "कनेक्शन में दिक्कत है। कृपया दोबारा कोशिश करें।"
                     )
                 )
+
             } finally {
                 busy = false
             }
         }
     }
 
+    // ROBOTIC ORB COLORS
+
+    val orbTargetColor = when {
+        busy -> Color(0xFFB34DFF)
+        listening -> Color(0xFF00E5FF)
+        else -> Color(0xFF167BFF)
+    }
+
+    val orbColor by animateColorAsState(
+        targetValue = orbTargetColor,
+        animationSpec = tween(1000),
+        label = "night-orb-color"
+    )
+
+    // ROBOTIC PULSE ANIMATION
+
+    val transition = rememberInfiniteTransition(
+        label = "night-orb-animation"
+    )
+
+    val orbScale by transition.animateFloat(
+        initialValue = 0.97f,
+        targetValue = if (listening || busy) 1.12f else 1.025f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = if (listening || busy) 700 else 2400,
+                easing = FastOutSlowInEasing
+            ),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "night-orb-scale"
+    )
+
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = Gold,
             background = Dark,
-            surface = Color(0xFF171717),
+            surface = Color(0xFF171B25),
             onSurface = Color.White
         )
     ) {
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -176,109 +272,179 @@ private fun NightHome() {
                 .padding(horizontal = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+
+            // HIDDEN TOP OPTIONS
+
+            AnimatedVisibility(
+                visible = chatOpen
             ) {
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = { showSettings = true }) {
-                    Icon(
-                        Icons.Default.Settings,
-                        contentDescription = "Settings",
-                        tint = Gold
-                    )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+
+                    IconButton(
+                        onClick = {
+                            showSettings = true
+                        }
+                    ) {
+                        Icon(
+                            Icons.Default.Settings,
+                            contentDescription = "Settings",
+                            tint = orbColor
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            chatOpen = false
+                        }
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Close",
+                            tint = Color.White
+                        )
+                    }
                 }
             }
 
-            Spacer(Modifier.weight(1f))
+            Spacer(
+                Modifier.weight(1f)
+            )
 
-            // Main animated voice circle
+            // MAIN ROBOTIC ENERGY CIRCLE
+
             Box(
                 modifier = Modifier
-                    .size(230.dp)
-                    .scale(pulseScale)
+                    .size(270.dp)
+                    .scale(orbScale)
                     .background(
                         Brush.radialGradient(
-                            listOf(
-                                Color(0xFF59451A),
-                                Color(0xFF211A0B),
-                                Color(0xFF111111)
+                            colors = listOf(
+                                orbColor.copy(alpha = 0.80f),
+                                orbColor.copy(alpha = 0.30f),
+                                Color.Transparent
                             )
                         ),
                         CircleShape
                     )
-                    .clickable { toggleVoice() },
+                    .clickable {
+                        toggleVoice()
+                    },
                 contentAlignment = Alignment.Center
             ) {
+
                 Box(
                     modifier = Modifier
-                        .size(174.dp)
+                        .size(205.dp)
                         .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    Color(0xFFFFE6A0),
-                                    Gold,
-                                    Color(0xFF8C641B)
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.95f),
+                                    orbColor.copy(alpha = 0.90f),
+                                    Color(0xFF06101E),
+                                    Dark
                                 )
                             ),
                             CircleShape
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = if (listening) Icons.Default.Stop
-                        else Icons.Default.Mic,
-                        contentDescription = "Voice",
-                        tint = Color(0xFF17120A),
-                        modifier = Modifier.size(66.dp)
-                    )
+
+                    Box(
+                        modifier = Modifier
+                            .size(150.dp)
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        orbColor.copy(alpha = 0.85f),
+                                        Color(0xFF07101B)
+                                    )
+                                ),
+                                CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+
+                        Icon(
+                            imageVector = if (listening) {
+                                Icons.Default.Stop
+                            } else {
+                                Icons.Default.Mic
+                            },
+                            contentDescription = "NIGHT Voice",
+                            tint = Color.White,
+                            modifier = Modifier.size(65.dp)
+                        )
+                    }
                 }
             }
 
-            Spacer(Modifier.height(28.dp))
+            Spacer(
+                Modifier.height(30.dp)
+            )
 
             Text(
-                text = if (listening) "सुन रहा हूँ…" else "बातचीत शुरू करने के लिए टैप करें",
-                color = Gold,
-                style = MaterialTheme.typography.titleMedium,
+                text = when {
+                    busy -> "सोच रहा हूँ…"
+                    listening -> "सुन रहा हूँ…"
+                    else -> "NIGHT AI"
+                },
+                color = orbColor,
+                style = MaterialTheme.typography.titleLarge,
                 textAlign = TextAlign.Center
             )
 
-            Spacer(Modifier.height(18.dp))
-
-            Text(
-                text = if (chatOpen) "वापस Voice स्क्रीन पर जाएँ"
-                else "लिखकर बातचीत करें",
-                color = Color.LightGray,
-                modifier = Modifier.clickable {
-                    chatOpen = !chatOpen
-                }
+            Spacer(
+                Modifier.height(12.dp)
             )
 
-            Spacer(Modifier.height(18.dp))
+            Text(
+                text = if (chatOpen) {
+                    "बातचीत के विकल्प खुले हैं"
+                } else {
+                    "शुरू करने के लिए Circle पर टैप करें"
+                },
+                color = Color.LightGray,
+                textAlign = TextAlign.Center
+            )
 
-            AnimatedVisibility(visible = chatOpen) {
+            // CHAT OPTIONS ONLY AFTER CIRCLE TAP
+
+            AnimatedVisibility(
+                visible = chatOpen
+            ) {
+
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 22.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 210.dp),
+                            .heightIn(max = 190.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+
                         items(messages) { line ->
+
                             Surface(
-                                color = if (line.role == "user")
-                                    Color(0xFF302719)
-                                else Color(0xFF1B1B1B),
+                                color = if (line.role == "user") {
+                                    Color(0xFF15354B)
+                                } else {
+                                    Color(0xFF1B1B1B)
+                                },
                                 shape = RoundedCornerShape(14.dp)
                             ) {
+
                                 Text(
-                                    line.text,
+                                    text = line.text,
                                     color = Color.White,
                                     modifier = Modifier.padding(12.dp)
                                 )
@@ -288,108 +454,169 @@ private fun NightHome() {
 
                     OutlinedTextField(
                         value = input,
-                        onValueChange = { input = it },
+                        onValueChange = {
+                            input = it
+                        },
                         modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("यहाँ लिखें…") },
+                        placeholder = {
+                            Text("यहाँ लिखें…")
+                        },
                         maxLines = 3,
                         shape = RoundedCornerShape(18.dp)
                     )
 
-                    // Options unlock only after typing
-                    AnimatedVisibility(visible = input.isNotBlank()) {
+                    AnimatedVisibility(
+                        visible = input.isNotBlank()
+                    ) {
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+
                             OutlinedButton(
-                                onClick = { filePicker.launch("*/*") },
+                                onClick = {
+                                    filePicker.launch("*/*")
+                                },
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Default.AttachFile, null)
-                                Spacer(Modifier.width(5.dp))
+
+                                Icon(
+                                    Icons.Default.AttachFile,
+                                    contentDescription = null
+                                )
+
+                                Spacer(
+                                    Modifier.width(5.dp)
+                                )
+
                                 Text("File")
                             }
 
                             Button(
-                                onClick = { sendMessage() },
+                                onClick = {
+                                    sendMessage()
+                                },
                                 enabled = !busy,
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Default.Send, null)
-                                Spacer(Modifier.width(5.dp))
-                                Text("Chat")
+
+                                Icon(
+                                    Icons.Default.Send,
+                                    contentDescription = null
+                                )
+
+                                Spacer(
+                                    Modifier.width(5.dp)
+                                )
+
+                                Text("Send")
                             }
                         }
                     }
 
                     selectedFile?.let {
                         Text(
-                            "File चुनी गई: ${it.lastPathSegment ?: "Selected"}",
-                            color = Gold
+                            "File चुनी गई",
+                            color = orbColor
                         )
                     }
 
                     if (busy) {
                         LinearProgressIndicator(
                             modifier = Modifier.fillMaxWidth(),
-                            color = Gold
+                            color = orbColor
                         )
                     }
-
-                    Text(
-                        "ध्यान दें: File चुनने का विकल्प तैयार है; server upload अभी जोड़ना बाकी है।",
-                        color = Color.Gray,
-                        style = MaterialTheme.typography.bodySmall
-                    )
                 }
             }
 
-            Spacer(Modifier.weight(1f))
+            Spacer(
+                Modifier.weight(1f)
+            )
 
             Text(
-                "NIGHT",
-                color = Color(0xFF777777),
-                style = MaterialTheme.typography.labelSmall,
+                "NIGHT AI",
+                color = Color.DarkGray,
                 modifier = Modifier.padding(bottom = 14.dp)
             )
         }
 
+        // SETTINGS DIALOG
+
         if (showSettings) {
+
             var url by remember {
-                mutableStateOf(Config.serverUrl(context))
+                mutableStateOf(
+                    Config.serverUrl(context)
+                )
             }
+
             var token by remember {
-                mutableStateOf(Config.token(context))
+                mutableStateOf(
+                    Config.token(context)
+                )
             }
 
             AlertDialog(
                 onDismissRequest = {
-                    if (Config.isReady(context)) showSettings = false
+                    showSettings = false
                 },
-                title = { Text("Server Settings") },
+                title = {
+                    Text("Server Settings")
+                },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+
                         OutlinedTextField(
                             value = url,
-                            onValueChange = { url = it },
-                            label = { Text("Server URL") },
+                            onValueChange = {
+                                url = it
+                            },
+                            label = {
+                                Text("Server URL")
+                            },
                             singleLine = true
                         )
+
                         OutlinedTextField(
                             value = token,
-                            onValueChange = { token = it },
-                            label = { Text("APP_TOKEN") },
+                            onValueChange = {
+                                token = it
+                            },
+                            label = {
+                                Text("APP_TOKEN")
+                            },
                             singleLine = true
                         )
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        Config.save(context, url, token)
-                        if (Config.isReady(context)) showSettings = false
-                    }) {
+
+                    TextButton(
+                        onClick = {
+                            Config.save(
+                                context,
+                                url,
+                                token
+                            )
+
+                            showSettings = false
+                        }
+                    ) {
                         Text("Save")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            showSettings = false
+                        }
+                    ) {
+                        Text("Cancel")
                     }
                 }
             )
