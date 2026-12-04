@@ -2,42 +2,51 @@ package com.nightai.app
 
 object OfflineLanguageHelper {
 
-    fun explainWord(
-        word: String,
-        language: VoiceLanguage
+    fun explainEnglish(
+        word: String
     ): String {
+        return when (word.lowercase().trim()) {
+            "hello" ->
+                "Hello का अर्थ नमस्ते है। उच्चारण: हेलो।"
 
-        return when (language) {
+            "thank you" ->
+                "Thank you का अर्थ धन्यवाद है। उच्चारण: थैंक यू।"
 
-            VoiceLanguage.HINDI -> {
-                "आपने $word शब्द पूछा है।"
-            }
+            "good morning" ->
+                "Good morning का अर्थ सुप्रभात है।"
 
-            VoiceLanguage.ENGLISH -> {
-                "You asked about the word $word."
-            }
+            "friend" ->
+                "Friend का अर्थ दोस्त है। उच्चारण: फ्रेंड।"
 
-            VoiceLanguage.JAPANESE -> {
-                "単語 $word について質問しました。"
-            }
+            "beautiful" ->
+                "Beautiful का अर्थ सुंदर है। उच्चारण: ब्यूटिफुल।"
+
+            else ->
+                "इस शब्द का अर्थ अभी मेरी Offline Dictionary में उपलब्ध नहीं है।"
         }
     }
 
-    fun getLearningMode(language: VoiceLanguage): String {
-        return when (language) {
+    fun explainJapanese(
+        word: String
+    ): String {
+        return when (word.trim()) {
+            "こんにちは" ->
+                "こんにちは (Konnichiwa) का अर्थ नमस्ते है।"
 
-            VoiceLanguage.HINDI ->
-                "हिंदी सीखने का मोड चालू है।"
+            "ありがとう" ->
+                "ありがとう (Arigatou) का अर्थ धन्यवाद है।"
 
-            VoiceLanguage.ENGLISH ->
-                "English learning mode is active."
+            "さようなら" ->
+                "さようなら (Sayounara) का अर्थ अलविदा है।"
 
-            VoiceLanguage.JAPANESE ->
-                "日本語学習モードが有効です。"
+            "おはよう" ->
+                "おはよう (Ohayou) का अर्थ सुप्रभात है।"
+
+            "友達" ->
+                "友達 (Tomodachi) का अर्थ दोस्त है।"
+
+            else ->
+                "इस शब्द का अर्थ अभी मेरी Offline Dictionary में उपलब्ध नहीं है।"
         }
-    }
-
-    fun defaultLanguage(): VoiceLanguage {
-        return VoiceLanguage.HINDI
     }
 }
