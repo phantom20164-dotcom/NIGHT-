@@ -1,562 +1,507 @@
 package com.nightai.app
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.*
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
-import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.graphicsLayer
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.cos
-import kotlin.math.sin
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { NightScreen() }
+        setContent { NightHome() }
     }
 }
 
 private data class ChatLine(val role: String, val text: String)
 
-private val NightRed = Color(0xFFFF1838)
-private val NightDark = Color(0xFF050509)
+private val NightBlack = Color(0xFF030609)
+private val NightBlue = Color(0xFF087FA8)
+private val NightCyan = Color(0xFF62E8FF)
+private val NightPurple = Color(0xFF9B70FF)
+
+/* OFFLINE BRAIN: सामान्य सवाल फोन पर ही हल होंगे */
+private object LocalBrain {
+
+    fun answer(message: String): String? {
+        val q = message.trim().lowercase(Locale.ROOT)
+        if (q.isBlank()) return null
+
+        val time = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
+        val date = SimpleDateFormat("EEEE, dd MMMM yyyy", Locale.getDefault()).format(Date())
+
+        if (q.matches(Regex(".*\\b(time|समय|टाइम|बजे)\\b.*")) ||
+            q.contains("kitne baje") || q.contains("what time")) {
+            return "अभी $time हो रहे हैं।"
+        }
+
+        if (q.contains("date") || q.contains("तारीख") ||
+            q.contains("आज कौन सा दिन") || q.contains("aaj ki date") ||
+            q.contains("day today")) {
+            return "आज $date है।"
+        }
+
+        if (q.contains("hello") || q.contains("hi") ||
+            q.contains("नमस्ते") || q.contains("नमस्कार") ||
+            q.contains("hey")) {
+            return "नमस्ते! मैं NIGHT हूँ। बताइए, आज क्या बात करें?"
+        }
+
+        if (q.contains("how are you") || q.contains("कैसे हो") ||
+            q.contains("kaise ho")) {
+            return "मैं ठीक हूँ और आपकी मदद के लिए तैयार हूँ। आप कैसे हैं?"
+        }
+
+        if (q.contains("your name") || q.contains("तुम्हारा नाम") ||
+            q.contains("tumhara naam") || q.contains("who are you")) {
+            return "मेरा नाम NIGHT AI है। मैं आपका फोन असिस्टेंट हूँ।"
+        }
+
+        if (q.contains("thank") || q.contains("धन्यवाद") ||
+            q.contains("शुक्रिया")) {
+            return "आपका स्वागत है! बताइए, और क्या मदद करूँ?"
+        }
+
+        if (q.contains("good night") || q.contains("शुभ रात्रि")) {
+            return "शुभ रात्रि! आराम कीजिए।"
+        }
+
+        if (q.contains("good morning") || q.contains("सुप्रभात")) {
+            return "सुप्रभात! आपका दिन अच्छा रहे।"
+        }
+
+        if (q.contains("what can you do") ||
+            q.contains("क्या कर सकते") ||
+            q.contains("tum kya kar sakte")) {
+            return "मैं सामान्य बातचीत कर सकता हूँ, समय और तारीख बता सकता हूँ और आपके कहने पर उपलब्ध फोन ऐप खोल सकता हूँ। कठिन सवालों के लिए ऑनलाइन सहायता ले सकता हूँ।"
+        }
+
+        return null
+    }
+
+    fun appName(message: String): String? {
+        val q = message.trim().lowercase(Locale.ROOT)
+        val patterns = listOf(
+            "open ", "खोलो ", "खोल दो ", "चालू करो ",
+            "start ", "launch ", "kholo ", "chalu karo "
+        )
+        for (p in patterns) {
+            if (q.startsWith(p)) {
+                return message.trim().substring(p.length).trim()
+                    .removeSuffix(" app").removeSuffix(" ऐप")
+                    .takeIf { it.isNotBlank() }
+            }
+        }
+        return null
+    }
+}
 
 @Composable
-private fun NightScreen() {
+private fun NightHome() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val api = remember { NightApi(context) }
-    val voice = remember { VoiceController(context) }
 
-    val lines = remember {
-        mutableStateListOf(
-            ChatLine("assistant", "नमस्ते! मैं NIGHT हूँ। बताओ, क्या करना है?")
-        )
-    }
-
-    val queue = remember { mutableStateListOf<PendingAction>() }
-    val listState = rememberLazyListState()
+    val messages = remember { mutableStateListOf<ChatLine>() }
 
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(false) }
-    var speaking by remember { mutableStateOf(false) }
-    var handsFree by remember { mutableStateOf(false) }
-
-    var activated by remember { mutableStateOf(false) }
-    var showMenu by remember { mutableStateOf(false) }
-    var showChat by remember { mutableStateOf(false) }
+    var chatOpen by remember { mutableStateOf(false) }
+    var controlsVisible by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var statusText by remember { mutableStateOf("NIGHT तैयार है") }
 
-    val status = when {
-        listening -> "LISTENING"
-        busy -> "THINKING"
-        speaking -> "RESPONDING"
-        else -> "SYSTEM READY"
-    }
-
-    DisposableEffect(Unit) {
-        onDispose { voice.destroy() }
-    }
-
-    LaunchedEffect(lines.size) {
-        if (lines.isNotEmpty()) {
-            listState.animateScrollToItem(lines.size - 1)
-        }
-    }
-
-    val permissionLauncher =
-        rememberLauncherForActivityResult(
-            ActivityResultContracts.RequestMultiplePermissions()
-        ) {}
-
-    LaunchedEffect(Unit) {
-        val permissions = arrayOf(
-            Manifest.permission.RECORD_AUDIO,
-            Manifest.permission.READ_CONTACTS,
-            Manifest.permission.CALL_PHONE
-        )
-
-        val missing = permissions.filter {
-            ContextCompat.checkSelfPermission(
-                context, it
-            ) != PackageManager.PERMISSION_GRANTED
-        }
-
-        if (missing.isNotEmpty()) {
-            permissionLauncher.launch(missing.toTypedArray())
-        }
-    }
-
-    fun runAction(action: PendingAction) {
-        if (action.where == "server") {
-            scope.launch {
-                try {
-                    val result = api.executeServerAction(action)
-                    lines.add(ChatLine("assistant", "✅ $result"))
-                } catch (e: Exception) {
-                    lines.add(
-                        ChatLine(
-                            "assistant",
-                            "⚠️ ${e.message ?: "कार्रवाई नहीं हो पाई"}"
-                        )
-                    )
-                }
-            }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startVoice()
         } else {
-            val result = DeviceActions.run(
-                context, action.name, action.args
-            )
-
-            if (result.isNotBlank()) {
-                lines.add(ChatLine("assistant", result))
-            }
+            statusText = "Voice के लिए Microphone permission जरूरी है"
         }
     }
 
-    fun sendMessage(text: String) {
-        val message = text.trim()
+    fun startVoice() {
+        try {
+            val i = Intent(context, NightVoiceService::class.java).apply {
+                action = NightVoiceService.ACTION_START
+            }
+            ContextCompat.startForegroundService(context, i)
+            listening = true
+            statusText = "NIGHT सुन रहा है..."
+        } catch (_: Exception) {
+            listening = false
+            statusText = "Voice शुरू नहीं हो पाया"
+        }
+    }
 
-        if (message.isEmpty() || busy) return
+    fun toggleVoice() {
+        if (listening) {
+            context.stopService(Intent(context, NightVoiceService::class.java))
+            listening = false
+            statusText = "NIGHT तैयार है"
+        } else if (
+            ContextCompat.checkSelfPermission(
+                context, Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+        ) {
+            startVoice()
+        } else {
+            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
-        if (!Config.isReady(context)) {
-            showSettings = true
+    fun sendMessage() {
+        val message = input.trim()
+        if (message.isBlank() || busy) return
+
+        messages.add(ChatLine("user", message))
+        input = ""
+        chatOpen = true
+
+        // 1. Phone app launch command
+        val app = LocalBrain.appName(message)
+        if (app != null) {
+            try {
+                val result = DeviceActions.run(
+                    context, "open_app",
+                    JSONObject().put("app_name", app)
+                )
+                messages.add(ChatLine("assistant", result))
+            } catch (_: Exception) {
+                messages.add(ChatLine("assistant", "यह ऐप नहीं खुल पाया। ऐप का नाम जाँचें।"))
+            }
             return
         }
 
-        val history = lines.drop(1).map {
-            it.role to it.text
+        // 2. Offline local answer
+        val localAnswer = LocalBrain.answer(message)
+        if (localAnswer != null) {
+            messages.add(ChatLine("assistant", localAnswer))
+            statusText = "Offline जवाब तैयार है"
+            return
         }
 
-        lines.add(ChatLine("user", message))
-        input = ""
+        // 3. Only difficult questions go to server
+        if (!Config.isReady(context)) {
+            messages.add(
+                ChatLine(
+                    "assistant",
+                    "मैं आपकी बात समझ रहा हूँ। इस सवाल का सही जवाब देने के लिए ऑनलाइन जानकारी चाहिए। अभी मैं सामान्य बातचीत और फोन के कुछ काम ऑफलाइन कर सकता हूँ।"
+                )
+            )
+            statusText = "Offline Mode"
+            return
+        }
+
         busy = true
-        speaking = false
-        activated = true
-        showChat = true
-        showMenu = false
+        statusText = "NIGHT सोच रहा है..."
 
         scope.launch {
             try {
+                val history = messages.dropLast(1).map {
+                    it.role to it.text
+                }
                 val result = api.chat(message, history)
 
-                lines.add(
-                    ChatLine("assistant", result.reply)
-                )
+                messages.add(ChatLine("assistant", result.reply))
 
-                speaking = true
-                voice.speak(result.reply)
+                result.actions.forEach { action ->
+                    messages.add(
+                        ChatLine(
+                            "assistant",
+                            "इस काम के लिए पुष्टि आवश्यक है: ${action.name}"
+                        )
+                    )
+                }
 
-                val estimatedDuration =
-                    (result.reply.length * 65L)
-                        .coerceIn(1500L, 12000L)
+                statusText = "जवाब तैयार है"
 
-                val (automatic, confirmation) =
-                    result.actions.partition {
-                        it.where == "device" &&
-                            it.name in DeviceActions.AUTO
-                    }
-
-                automatic.forEach { runAction(it) }
-                queue.addAll(confirmation)
-
-                busy = false
-
-                delay(estimatedDuration)
-                speaking = false
-
-            } catch (e: Exception) {
-                speaking = false
-                lines.add(
+            } catch (_: Exception) {
+                messages.add(
                     ChatLine(
                         "assistant",
-                        "⚠️ ${e.message ?: "सर्वर से कनेक्शन नहीं हुआ।"}"
+                        "अभी मुझे इस सवाल की जानकारी नहीं है। सामान्य बातचीत और फोन के काम हम ऑफलाइन जारी रख सकते हैं।"
                     )
                 )
+                statusText = "Offline Mode"
             } finally {
                 busy = false
             }
         }
     }
 
-    fun toggleMic() {
-        if (listening) {
-            voice.stopListening()
-            return
-        }
+    val transition = rememberInfiniteTransition(label = "night-eye")
 
-        if (
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.RECORD_AUDIO
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            permissionLauncher.launch(
-                arrayOf(Manifest.permission.RECORD_AUDIO)
+    val rotation by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = when {
+                    busy -> 1200
+                    listening -> 1800
+                    else -> 9000
+                },
+                easing = LinearEasing
             )
-            return
-        }
+        ),
+        label = "eye-rotation"
+    )
 
-        voice.startListening()
-    }
+    val innerRotation by transition.animateFloat(
+        initialValue = 360f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(6500, easing = LinearEasing)
+        ),
+        label = "inner-rotation"
+    )
 
-    SideEffect {
-        voice.handsFree = handsFree
-        voice.onPartial = { input = it }
-        voice.onFinal = { sendMessage(it) }
-        voice.onListening = { listening = it }
-        voice.onError = {
-            lines.add(ChatLine("assistant", "⚠️ $it"))
-        }
-    }
+    val pulse by transition.animateFloat(
+        initialValue = 0.96f,
+        targetValue = if (listening || busy) 1.09f else 1.025f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                if (listening || busy) 650 else 2200,
+                easing = FastOutSlowInEasing
+            ),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "eye-pulse"
+    )
+
+    val eyeColor by animateColorAsState(
+        targetValue = when {
+            busy -> NightPurple
+            listening -> NightCyan
+            else -> NightBlue
+        },
+        animationSpec = tween(700),
+        label = "eye-color"
+    )
 
     MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = NightRed,
-            background = NightDark,
-            surface = Color(0xFF12121B),
-            onSurface = Color.White
+            primary = NightCyan,
+            background = NightBlack,
+            surface = Color(0xFF101820)
         )
     ) {
-        BoxWithConstraints(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color(0xFF16070D),
-                            NightDark,
-                            Color(0xFF080D18)
-                        )
-                    )
-                )
+                .background(NightBlack)
                 .systemBarsPadding()
+                .padding(horizontal = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            val eyeSize =
-                (maxWidth * 0.78f).coerceIn(220.dp, 310.dp)
-
-            // HEADER
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    "NIGHT AI",
-                    color = Color.White,
-                    fontSize = 27.sp,
-                    letterSpacing = 7.sp
-                )
-
-                Text(
-                    "FUTURE INTELLIGENCE · 3000",
-                    color = NightRed,
-                    fontSize = 9.sp,
-                    letterSpacing = 3.sp
-                )
-            }
-
-            // MAIN AI EYE
-            Column(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .offset(y = (-20).dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                AnimatedEye(
-                    status = status,
-                    eyeSize = eyeSize,
-                    onTap = {
-                        activated = true
-                        showMenu = false
-                    },
-                    onDoubleTap = {
-                        activated = true
-                        showMenu = !showMenu
+            AnimatedVisibility(controlsVisible) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    IconButton(onClick = { showSettings = true }) {
+                        Icon(
+                            Icons.Default.Settings,
+                            contentDescription = "Settings",
+                            tint = NightCyan
+                        )
                     }
-                )
-
-                Spacer(Modifier.height(24.dp))
-
-                Text(
-                    status,
-                    color = if (
-                        listening || busy || speaking
-                    ) NightRed else Color.LightGray,
-                    fontSize = 13.sp,
-                    letterSpacing = 4.sp
-                )
-
-                Spacer(Modifier.height(8.dp))
-
-                Text(
-                    when {
-                        listening -> "NIGHT IS LISTENING"
-                        busy -> "PROCESSING YOUR REQUEST"
-                        speaking -> "NIGHT IS RESPONDING"
-                        else -> "TAP TO ACTIVATE"
-                    },
-                    color = Color.Gray,
-                    fontSize = 10.sp,
-                    letterSpacing = 2.sp
-                )
+                }
             }
 
-            // DOUBLE TAP OPTIONS
-            AnimatedVisibility(
-                visible = showMenu && !showChat,
+            Spacer(Modifier.weight(1f))
+
+            // Animated AI Eye
+            Box(
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .offset(y = eyeSize / 2 + 95.dp),
-                enter = fadeIn() + scaleIn(),
-                exit = fadeOut() + scaleOut()
+                    .size(270.dp)
+                    .scale(pulse)
+                    .clickable {
+                        controlsVisible = !controlsVisible
+                    },
+                contentAlignment = Alignment.Center
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(260.dp)
+                        .graphicsLayer { rotationZ = rotation }
+                        .border(3.dp, eyeColor, CircleShape)
+                        .padding(12.dp)
+                        .border(1.dp, NightCyan.copy(alpha = 0.7f), CircleShape)
+                )
+
+                Box(
+                    modifier = Modifier
+                        .size(210.dp)
+                        .graphicsLayer { rotationZ = innerRotation }
+                        .border(2.dp, NightPurple.copy(alpha = 0.8f), CircleShape)
+                )
+
+                Box(
+                    modifier = Modifier
+                        .size(160.dp)
+                        .background(
+                            Brush.radialGradient(
+                                listOf(
+                                    eyeColor.copy(alpha = 0.9f),
+                                    eyeColor.copy(alpha = 0.25f),
+                                    Color.Transparent
+                                )
+                            ),
+                            CircleShape
+                        )
+                        .border(2.dp, eyeColor, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(86.dp)
+                            .background(
+                                Brush.radialGradient(
+                                    listOf(Color.White, eyeColor, Color(0xFF06131D))
+                                ),
+                                CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "N",
+                            color = Color(0xFF031018),
+                            style = MaterialTheme.typography.displayMedium
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(28.dp))
+
+            Text(
+                statusText,
+                color = eyeColor,
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            Text(
+                if (controlsVisible) "Voice और Chat विकल्प खुले हैं"
+                else "शुरू करने के लिए AI Eye पर टैप करें",
+                color = Color.LightGray,
+                style = MaterialTheme.typography.bodySmall
+            )
+
+            AnimatedVisibility(controlsVisible) {
                 Column(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        horizontalArrangement =
-                            Arrangement.spacedBy(10.dp)
-                    ) {
-                        NightMenuButton("CHAT") {
-                            showChat = true
-                            showMenu = false
-                        }
-
-                        NightMenuButton("SETTINGS") {
-                            showSettings = true
-                            showMenu = false
-                        }
-                    }
-
-                    Row(
-                        horizontalArrangement =
-                            Arrangement.spacedBy(10.dp)
-                    ) {
-                        NightMenuButton("VOICE") {
-                            handsFree = !handsFree
-                            voice.handsFree = handsFree
-                            if (handsFree && !listening) {
-                                toggleMic()
-                            }
-                        }
-
-                        NightMenuButton("HISTORY") {
-                            showChat = true
-                            showMenu = false
-                        }
-                    }
-                }
-            }
-
-            // SINGLE TAP ACTIVATION INPUT
-            AnimatedVisibility(
-                visible = activated && !showChat,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                enter = fadeIn() + slideInVertically { it / 2 },
-                exit = fadeOut()
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        modifier = Modifier.weight(1f),
-                        placeholder = {
-                            Text("Talk to NIGHT...")
-                        },
-                        maxLines = 2,
-                        shape = RoundedCornerShape(20.dp)
-                    )
-
-                    IconButton(onClick = {
-                        toggleMic()
-                    }) {
-                        Icon(
-                            if (listening) Icons.Default.Stop
-                            else Icons.Default.Mic,
-                            contentDescription = "Microphone",
-                            tint = NightRed
-                        )
-                    }
-
-                    IconButton(onClick = {
-                        sendMessage(input)
-                    }) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Send",
-                            tint = NightRed
-                        )
-                    }
-                }
-            }
-
-            // CHAT PANEL
-            AnimatedVisibility(
-                visible = showChat,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth(),
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut()
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 490.dp),
-                    color = Color(0xF5101019),
-                    shape = RoundedCornerShape(
-                        topStart = 26.dp,
-                        topEnd = 26.dp
-                    ),
-                    border = BorderStroke(
-                        1.dp,
-                        NightRed.copy(alpha = 0.4f)
-                    )
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .padding(14.dp)
-                            .imePadding()
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                "NIGHT CHAT",
-                                color = NightRed,
-                                modifier = Modifier.weight(1f),
-                                letterSpacing = 3.sp
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = { toggleVoice() }) {
+                            Icon(
+                                if (listening) Icons.Default.Stop else Icons.Default.Mic,
+                                contentDescription = null
                             )
-
-                            TextButton(onClick = {
-                                showChat = false
-                            }) {
-                                Text("CLOSE", color = Color.LightGray)
-                            }
+                            Spacer(Modifier.width(5.dp))
+                            Text(if (listening) "Voice बंद" else "Voice शुरू")
                         }
 
-                        HorizontalDivider(
-                            color = NightRed.copy(alpha = 0.25f)
-                        )
+                        OutlinedButton(onClick = { chatOpen = !chatOpen }) {
+                            Text(if (chatOpen) "Chat बंद" else "Chat खोलें")
+                        }
+                    }
 
-                        LazyColumn(
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .heightIn(
-                                    min = 100.dp,
-                                    max = 285.dp
-                                ),
-                            state = listState,
-                            verticalArrangement =
-                                Arrangement.spacedBy(8.dp)
+                    AnimatedVisibility(chatOpen) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(lines) { line ->
-                                Surface(
-                                    color = if (line.role == "user")
-                                        Color(0xFF28151C)
-                                    else Color(0xFF191923),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        Modifier.padding(12.dp)
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 220.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                items(messages) { line ->
+                                    Surface(
+                                        color = if (line.role == "user")
+                                            Color(0xFF123344)
+                                        else Color(0xFF17212A),
+                                        shape = RoundedCornerShape(13.dp)
                                     ) {
                                         Text(
-                                            if (line.role == "user")
-                                                "YOU" else "NIGHT",
-                                            color = NightRed,
-                                            fontSize = 10.sp
-                                        )
-                                        Text(
                                             line.text,
-                                            color = Color.White
+                                            color = Color.White,
+                                            modifier = Modifier.padding(11.dp)
                                         )
                                     }
                                 }
                             }
-                        }
 
-                        if (busy) {
-                            LinearProgressIndicator(
-                                modifier = Modifier.fillMaxWidth(),
-                                color = NightRed
-                            )
-                        }
-
-                        Spacer(Modifier.height(8.dp))
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
                             OutlinedTextField(
                                 value = input,
                                 onValueChange = { input = it },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.fillMaxWidth(),
                                 placeholder = {
-                                    Text("Ask NIGHT anything...")
+                                    Text("NIGHT से बात करें...")
                                 },
                                 maxLines = 3
                             )
 
-                            IconButton(onClick = {
-                                voice.stopSpeaking()
-                                toggleMic()
-                            }) {
-                                Icon(
-                                    if (listening) Icons.Default.Stop
-                                    else Icons.Default.Mic,
-                                    contentDescription = "Mic",
-                                    tint = NightRed
-                                )
+                            Button(
+                                onClick = { sendMessage() },
+                                enabled = input.isNotBlank() && !busy,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.Send, contentDescription = null)
+                                Spacer(Modifier.width(7.dp))
+                                Text("Send")
                             }
 
-                            IconButton(onClick = {
-                                sendMessage(input)
-                            }) {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = "Send",
-                                    tint = NightRed
+                            if (busy) {
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
                         }
@@ -564,23 +509,44 @@ private fun NightScreen() {
                 }
             }
 
-            // SETTINGS
-            if (showSettings) {
-                var url by remember {
-                    mutableStateOf(Config.serverUrl(context))
-                }
+            Spacer(Modifier.weight(1f))
 
-                var token by remember {
-                    mutableStateOf(Config.token(context))
-                }
+            Text(
+                "NIGHT AI",
+                color = Color(0xFF52616C),
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(bottom = 12.dp)
+            )
+        }
 
-                AlertDialog(
-                    onDismissRequest = {
-                        showSettings = false
-                    },
-                    title = {
-                        Text("NIGHT SETTINGS")
-                    },
-                    text = {
-                        Column(
-                            verticalArrange
+        if (showSettings) {
+            var url by remember {
+                mutableStateOf(Config.serverUrl(context))
+            }
+            var token by remember {
+                mutableStateOf(Config.token(context))
+            }
+
+            AlertDialog(
+                onDismissRequest = { showSettings = false },
+                title = { Text("Server Settings") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = url,
+                            onValueChange = { url = it },
+                            label = { Text("Server URL") },
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = token,
+                            onValueChange = { token = it },
+                            label = { Text("APP_TOKEN") },
+                            singleLine = true
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        Config.save(context, url, token)
+                        showSettings =
