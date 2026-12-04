@@ -1,48 +1,48 @@
 package com.nightai.app
 
 enum class LanguageMode {
-    HINDI,
-    ENGLISH,
-    JAPANESE
+    HINDI_DEFAULT,
+    ENGLISH_LEARNING,
+    JAPANESE_LEARNING,
+    ENGLISH_CONVERSATION,
+    JAPANESE_CONVERSATION
 }
 
-data class LanguageReply(
-    val language: LanguageMode,
-    val text: String
-)
+object LanguageModeManager {
 
-object LanguageManager {
+    var currentMode: LanguageMode =
+        LanguageMode.HINDI_DEFAULT
 
-    var defaultLanguage = LanguageMode.HINDI
+    fun setHindiDefault() {
+        currentMode = LanguageMode.HINDI_DEFAULT
+    }
 
-    fun detectLanguage(text: String): LanguageMode {
-        return when {
-            text.any { it in '\u3040'..'\u30FF' ||
-                       it in '\u4E00'..'\u9FFF' } ->
-                LanguageMode.JAPANESE
+    fun learnEnglish() {
+        currentMode = LanguageMode.ENGLISH_LEARNING
+    }
 
-            text.any { it in 'A'..'Z' ||
-                       it in 'a'..'z' } ->
-                LanguageMode.ENGLISH
+    fun learnJapanese() {
+        currentMode = LanguageMode.JAPANESE_LEARNING
+    }
 
-            else -> LanguageMode.HINDI
+    fun speakEnglish() {
+        currentMode = LanguageMode.ENGLISH_CONVERSATION
+    }
+
+    fun speakJapanese() {
+        currentMode = LanguageMode.JAPANESE_CONVERSATION
+    }
+
+    fun getReplyLanguage(): String {
+        return when (currentMode) {
+            LanguageMode.ENGLISH_CONVERSATION -> "en"
+            LanguageMode.JAPANESE_CONVERSATION -> "ja"
+            else -> "hi"
         }
     }
 
-    fun getLanguageName(
-        language: LanguageMode
-    ): String {
-        return when (language) {
-            LanguageMode.HINDI -> "Hindi"
-            LanguageMode.ENGLISH -> "English"
-            LanguageMode.JAPANESE -> "Japanese"
-        }
-    }
-
-    fun createReply(text: String): LanguageReply {
-        return LanguageReply(
-            language = detectLanguage(text),
-            text = text
-        )
+    fun isLearningMode(): Boolean {
+        return currentMode == LanguageMode.ENGLISH_LEARNING ||
+               currentMode == LanguageMode.JAPANESE_LEARNING
     }
 }
