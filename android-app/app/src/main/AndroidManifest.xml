@@ -71,6 +71,15 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/night_accessibility_config" />
         </service>
-
+<activity
+    android:name=".VoiceChatActivity"
+    android:exported="true"
+    android:label="NIGHT Voice"
+    android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+    <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+    </intent-filter>
+</activity>
     </application>
 </manifest>
