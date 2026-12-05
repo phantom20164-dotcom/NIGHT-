@@ -402,7 +402,7 @@ class NightVoiceService : Service() {
         } catch (e: Exception) {
             engine.setPitch(1.25f)
         }
-    }    }
+    }    
 
         private fun scheduleListening() {
 
