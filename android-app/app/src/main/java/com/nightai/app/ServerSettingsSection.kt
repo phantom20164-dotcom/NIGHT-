@@ -13,10 +13,14 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 fun ServerSettingsSection() {
+
     val context = LocalContext.current
 
     var url by remember {
-        mutableStateOf(Config.serverUrl(context))
+        mutableStateOf(
+            Config.serverUrl(context)
+                .ifBlank { ServerPrefs.DEFAULT_URL }
+        )
     }
 
     var token by remember {
@@ -31,6 +35,8 @@ fun ServerSettingsSection() {
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        Text("SERVER CONNECTION")
+
         OutlinedTextField(
             value = url,
             onValueChange = {
@@ -38,9 +44,6 @@ fun ServerSettingsSection() {
                 message = ""
             },
             label = { Text("Server URL") },
-            placeholder = {
-                Text("https://your-server.vercel.app")
-            },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
@@ -63,7 +66,7 @@ fun ServerSettingsSection() {
 
                 message = when {
                     !cleanUrl.startsWith("https://") ->
-                        "Valid HTTPS Server URL डालें।"
+                        "Valid HTTPS URL डालें।"
 
                     cleanToken.isBlank() ->
                         "APP_TOKEN खाली नहीं हो सकता।"
@@ -80,11 +83,13 @@ fun ServerSettingsSection() {
             },
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("SERVER SETTINGS सेव करें")
+            Text("सेव करें")
         }
 
         if (message.isNotBlank()) {
             Text(message)
         }
+
+        Text("Server settings इसी फोन में सेव होती हैं।")
     }
 }
