@@ -22,6 +22,7 @@ import java.util.Locale
 /**
  * Sunta hai, samajhta hai, bolkar jawab deta hai, seekhta hai.
  * Offline pack na mile to apne aap internet wale sunne par chala jaata hai.
+ * Har dikkat "बातचीत" screen mein likhi jaati hai.
  */
 class OfflineVoiceEngine(
     private val context: Context,
@@ -38,10 +39,13 @@ class OfflineVoiceEngine(
     private var running = false
     private var speaking = false
     private var preferOffline = true
+    private var offlineBroken = false
     private var errorStreak = 0
     private var lastToast = 0L
+    private var lastSys = ""
 
     private val speakGuard = Runnable {
+        sys("आवाज़ खत्म होने का संकेत नहीं मिला, फिर से सुन रहा हूँ")
         speaking = false
         listenLater(200)
     }
@@ -75,16 +79,8 @@ class OfflineVoiceEngine(
         if (running) return
         running = true
         NightData.init(context)
-        main.post {
-            tts = TextToSpeech(context.applicationContext) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    setupTts()
-                } else {
-                    toast("आवाज़ इंजन शुरू नहीं हुआ। फोन की Text-to-speech सेटिंग जाँचो।")
-                }
-                listen()
-            }
-        }
+        sys("शुरू हो रहा है")
+        main.post { createTts("com.google.android.tts") }
     }
 
     fun stop() {
@@ -97,9 +93,44 @@ class OfflineVoiceEngine(
         tts = null
     }
 
+    private fun createTts(engine: String?) {
+        val cb = TextToSpeech.OnInitListener { status ->
+            if (!running) return@OnInitListener
+            if (status == TextToSpeech.SUCCESS) {
+                setupTts()
+                sys("आवाज़ इंजन चालू")
+                greet()
+            } else if (engine != null) {
+                tts?.shutdown()
+                tts = null
+                createTts(null)
+            } else {
+                sys("आवाज़ इंजन शुरू नहीं हुआ")
+                toast("आवाज़ इंजन शुरू नहीं हुआ। फोन की Text-to-speech सेटिंग जाँचो।")
+                listen()
+            }
+        }
+        tts = if (engine != null) {
+            TextToSpeech(context.applicationContext, cb, engine)
+        } else {
+            TextToSpeech(context.applicationContext, cb)
+        }
+    }
+
+    private fun greet() {
+        val girl = NightData.getFact("voice") == "girl"
+        speak(if (girl) "नमस्ते, मैं सुन रही हूँ।" else "नमस्ते, मैं सुन रहा हूँ।")
+    }
+
+    private fun sys(msg: String) {
+        if (msg == lastSys) return
+        lastSys = msg
+        NightData.addLog("s", msg)
+    }
+
     private fun toast(msg: String) {
         val now = System.currentTimeMillis()
-        if (now - lastToast < 20000) return
+        if (now - lastToast < 8000) return
         lastToast = now
         main.post { Toast.makeText(context.applicationContext, msg, Toast.LENGTH_LONG).show() }
     }
@@ -111,12 +142,22 @@ class OfflineVoiceEngine(
         if (r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED) {
             hindi = true
         } else {
+            try {
+                val v = t.voices?.firstOrNull { it.locale.language == "hi" }
+                if (v != null) {
+                    t.setVoice(v)
+                    hindi = true
+                }
+            } catch (e: Exception) { }
+        }
+        if (!hindi) {
             val r2 = t.setLanguage(Locale("en", "IN"))
             if (r2 == TextToSpeech.LANG_MISSING_DATA || r2 == TextToSpeech.LANG_NOT_SUPPORTED) {
                 t.setLanguage(Locale.ENGLISH)
             }
+            sys("हिंदी आवाज़ नहीं मिली। Google Text-to-speech में हिंदी डाउनलोड करो")
+            toast("फोन में हिंदी आवाज़ नहीं है। Google Text-to-speech में हिंदी डाउनलोड करो।")
         }
-        if (!hindi) toast("फोन में हिंदी आवाज़ नहीं है। Google Text-to-speech में हिंदी डाउनलोड करो।")
         applyVoice()
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
@@ -132,6 +173,7 @@ class OfflineVoiceEngine(
                 main.post {
                     main.removeCallbacks(speakGuard)
                     speaking = false
+                    sys("बोलने में दिक्कत आई")
                     listenLater(300)
                 }
             }
@@ -153,9 +195,23 @@ class OfflineVoiceEngine(
         main.postDelayed({ listen() }, delayMs)
     }
 
+    private fun errName(e: Int): String = when (e) {
+        1 -> "नेटवर्क टाइमआउट"
+        2 -> "नेटवर्क"
+        3 -> "माइक किसी और ऐप के पास है"
+        4 -> "सर्वर"
+        5 -> "क्लाइंट"
+        8 -> "सुनने वाली सेवा व्यस्त"
+        9 -> "अनुमति नहीं"
+        12 -> "भाषा समर्थित नहीं"
+        13 -> "भाषा उपलब्ध नहीं"
+        else -> "कोड $e"
+    }
+
     private fun listen() {
         if (!running || speaking) return
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            sys("फोन में Google की आवाज़ पहचान सेवा नहीं मिली")
             toast("इस फोन में आवाज़ पहचानने वाली सेवा (Google) नहीं मिली।")
             return
         }
@@ -166,13 +222,14 @@ class OfflineVoiceEngine(
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline && !offlineBroken)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
         try {
             recognizer?.startListening(intent)
         } catch (e: Exception) {
+            sys("सुनना शुरू नहीं हो पाया, फिर कोशिश")
             recognizer?.destroy()
             recognizer = null
             listenLater(800)
@@ -197,32 +254,39 @@ class OfflineVoiceEngine(
         }
 
         override fun onError(error: Int) {
+            if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                sys("सुनने में दिक्कत: ${errName(error)}")
+            }
             when (error) {
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                     toast("माइक की अनुमति दो, तभी मैं सुन पाऊँगा।")
                     running = false
                 }
                 12, 13 -> {
-                    if (preferOffline) {
-                        preferOffline = false
-                        toast("ऑफलाइन हिंदी पैक नहीं मिला। Settings > Google > Voice > Offline speech में हिंदी डाउनलोड करो। अभी इंटरनेट से सुन रहा हूँ।")
-                    }
+                    offlineBroken = true
+                    preferOffline = false
+                    toast("ऑफलाइन हिंदी पैक नहीं मिला। अभी इंटरनेट से सुन रहा हूँ।")
                     recognizer?.destroy()
                     recognizer = null
                     listenLater(400)
                 }
+                SpeechRecognizer.ERROR_AUDIO -> {
+                    toast("माइक किसी और ऐप के पास है। वॉइस टाइपिंग वाले ऐप बंद करो।")
+                    recognizer?.destroy()
+                    recognizer = null
+                    listenLater(1500)
+                }
                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER -> {
-                    if (preferOffline) {
-                        errorStreak++
-                        if (errorStreak >= 2) {
-                            preferOffline = false
-                            errorStreak = 0
-                            toast("ऑफलाइन पैक नहीं चल रहा। हिंदी ऑफलाइन पैक डाउनलोड करो।")
-                        }
-                        listenLater(500)
-                    } else {
-                        preferOffline = true
+                    if (offlineBroken) {
                         listenLater(3000)
+                    } else {
+                        if (preferOffline) {
+                            errorStreak++
+                            if (errorStreak >= 2) { preferOffline = false; errorStreak = 0 }
+                        } else {
+                            preferOffline = true
+                        }
+                        listenLater(800)
                     }
                 }
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
@@ -245,11 +309,12 @@ class OfflineVoiceEngine(
         speaking = true
         recognizer?.cancel()
         main.removeCallbacks(speakGuard)
-        main.postDelayed(speakGuard, 20000)
+        main.postDelayed(speakGuard, 4000L + text.length * 130L)
         val ok = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "night")
         if (ok != TextToSpeech.SUCCESS) {
             main.removeCallbacks(speakGuard)
             speaking = false
+            sys("बोलने का आदेश नहीं चला")
             listenLater(500)
         }
     }
@@ -261,7 +326,6 @@ class OfflineVoiceEngine(
         NightData.addLog("u", raw)
         val t = NightData.norm(raw)
 
-        // sunna band
         if (NightData.has(t, "सुनना बंद", "सुनना बन्द", "stop listening")) {
             speak("ठीक है, सुनना बंद कर रहा हूँ।")
             running = false
@@ -269,13 +333,11 @@ class OfflineVoiceEngine(
             return
         }
 
-        // pichhla sawal "kya jawab dun?" tha to ye uska jawab hai
         if (mind.hasPending()) {
             speak(mind.consumePending(raw))
             return
         }
 
-        // awaaz badlo
         if (NightData.has(t, "लड़की की आवाज", "लड़की वाली आवाज", "girl voice")) {
             NightData.setFact("voice", "girl")
             applyVoice()
@@ -289,7 +351,6 @@ class OfflineVoiceEngine(
             return
         }
 
-        // seekho: "सीखो <baat> मतलब <app>"
         val learnMatch = Regex("(?:सीखो|सिखो|seekho|seekh|learn) (.+?) (?:मतलब|matlab|means) (.+)").find(t)
         if (learnMatch != null) {
             val phrase = learnMatch.groupValues[1]
@@ -304,7 +365,6 @@ class OfflineVoiceEngine(
             return
         }
 
-        // samay aur tareekh
         if (NightData.has(t, "कितने बजे", "टाइम क्या", "समय क्या", "what time", "time kya")) {
             val c = Calendar.getInstance()
             var h = c.get(Calendar.HOUR)
@@ -318,7 +378,6 @@ class OfflineVoiceEngine(
             return
         }
 
-        // volume
         val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         if (NightData.has(t, "आवाज़ बढ़ा", "वॉल्यूम बढ़ा", "volume badha", "volume up")) {
             am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
@@ -331,19 +390,16 @@ class OfflineVoiceEngine(
             return
         }
 
-        // call
         if (NightData.has(t, "कॉल", "फोन लगा", "call")) {
             speak(doCall(t))
             return
         }
 
-        // app kholo
         if (openWords.any { NightData.has(t, it) }) {
             speak(openApp(t))
             return
         }
 
-        // baatcheet
         if (onUnknown?.invoke(raw) == true) return
         speak(mind.talk(t))
     }
