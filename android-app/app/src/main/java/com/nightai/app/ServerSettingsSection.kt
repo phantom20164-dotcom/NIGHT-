@@ -1,26 +1,20 @@
 package com.nightai.app
 
-import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun ServerSettings(
-    context: Context,
-    onClose: () -> Unit
-) {
+fun ServerSettingsSection() {
+    val context = LocalContext.current
+
     var url by remember {
         mutableStateOf(Config.serverUrl(context))
     }
@@ -29,86 +23,68 @@ fun ServerSettings(
         mutableStateOf(Config.token(context))
     }
 
-    var error by remember {
+    var message by remember {
         mutableStateOf("")
     }
 
-    AlertDialog(
-        onDismissRequest = onClose,
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        OutlinedTextField(
+            value = url,
+            onValueChange = {
+                url = it
+                message = ""
+            },
+            label = { Text("Server URL") },
+            placeholder = {
+                Text("https://your-server.vercel.app")
+            },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
 
-        title = {
-            Text("NIGHT AI - Server Settings")
-        },
+        OutlinedTextField(
+            value = token,
+            onValueChange = {
+                token = it
+                message = ""
+            },
+            label = { Text("APP_TOKEN") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
 
-        text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = {
-                        url = it
-                        error = ""
-                    },
-                    label = {
-                        Text("Server URL")
-                    },
-                    placeholder = {
-                        Text("https://your-server.vercel.app")
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+        Button(
+            onClick = {
+                val cleanUrl = url.trim().trimEnd('/')
+                val cleanToken = token.trim()
 
-                OutlinedTextField(
-                    value = token,
-                    onValueChange = {
-                        token = it
-                        error = ""
-                    },
-                    label = {
-                        Text("APP_TOKEN")
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                message = when {
+                    !cleanUrl.startsWith("https://") ->
+                        "Valid HTTPS Server URL डालें।"
 
-                if (error.isNotBlank()) {
-                    Text(error)
-                }
-            }
-        },
+                    cleanToken.isBlank() ->
+                        "APP_TOKEN खाली नहीं हो सकता।"
 
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val cleanUrl = url.trim()
-                    val cleanToken = token.trim()
-
-                    if (!cleanUrl.startsWith("https://")) {
-                        error = "Valid HTTPS Server URL डालें"
-                    } else if (cleanToken.isBlank()) {
-                        error = "APP_TOKEN खाली नहीं हो सकता"
-                    } else {
+                    else -> {
                         Config.save(
                             context,
                             cleanUrl,
                             cleanToken
                         )
-                        onClose()
+                        "Server settings सेव हो गईं।"
                     }
                 }
-            ) {
-                Text("SAVE")
-            }
-        },
-
-        dismissButton = {
-            TextButton(
-                onClick = onClose
-            ) {
-                Text("CANCEL")
-            }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("SERVER SETTINGS सेव करें")
         }
-    )
+
+        if (message.isNotBlank()) {
+            Text(message)
+        }
+    }
 }
