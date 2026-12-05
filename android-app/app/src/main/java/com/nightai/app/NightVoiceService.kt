@@ -337,6 +337,21 @@ class NightVoiceService : Service() {
 
                         if (active) {
 
+                            // pehle error dikhao, chup-chap fail na ho
+                            val errText = when (error) {
+                                SpeechRecognizer.ERROR_NO_MATCH,
+                                SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                                    "NIGHT आपकी आवाज सुन रहा है"
+                                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                                    "माइक की अनुमति नहीं है"
+                                SpeechRecognizer.ERROR_NETWORK,
+                                SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                                    "इंटरनेट जाँचें (voice error $error)"
+                                else ->
+                                    "Voice error कोड $error"
+                            }
+                            updateNotification(errText)
+
                             retryDelay = when (error) {
 
                                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
@@ -348,6 +363,9 @@ class NightVoiceService : Service() {
 
                                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
                                     3000L
+
+                                11, 12, 13 -> // server disconnected / language errors
+                                    4000L
 
                                 else ->
                                     1500L
@@ -411,9 +429,10 @@ class NightVoiceService : Service() {
                     false
                 )
 
+                // offline Hindi model har phone me nahi hota, isliye force nahi karte
                 putExtra(
                     RecognizerIntent.EXTRA_PREFER_OFFLINE,
-                    true
+                    false
                 )
             }
 
