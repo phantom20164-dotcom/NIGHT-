@@ -1,3 +1,4 @@
+
 package com.nightai.app
 
 import android.content.Context
@@ -172,6 +173,77 @@ internal object PhoneBrain {
             return if (level in 0..100) "बैटरी $level% है।" else "बैटरी का स्तर पता नहीं चल पाया।"
         }
 
+        // ----- Voice reminders -----
+        if (has(q, "remind", "reminder", "याद दिला", "याद दिलाना", "रिमाइंडर", "याद रखना")) {
+
+            val duration = Regex(
+                "(\\d+)\\s*(minutes?|mins?|मिनट|घंटे|घंटा|hours?|hrs?)"
+            ).find(q)
+                ?: return "कितनी देर बाद याद दिलाऊँ? उदाहरण: 10 मिनट बाद पानी पीने की याद दिलाना।"
+
+            val amount = duration.groupValues[1].toLongOrNull()
+                ?: return "समय समझ नहीं आया। कृपया मिनट या घंटे बताइए।"
+
+            val unit = duration.groupValues[2]
+
+            val minutes = if (
+                unit.startsWith("घंट") ||
+                unit.startsWith("hour") ||
+                unit.startsWith("hr")
+            ) {
+                amount * 60L
+            } else {
+                amount
+            }
+
+            if (minutes <= 0L || minutes > 10080L) {
+                return "कृपया 1 मिनट से 7 दिन के बीच का समय बताइए।"
+            }
+
+            val reminderText = raw.lowercase(Locale.ROOT)
+                .replace(
+                    Regex("(\\d+)\\s*(minutes?|mins?|मिनट|घंटे|घंटा|hours?|hrs?)"),
+                    " "
+                )
+                .replace(
+                    Regex("\\b(remind me|reminder|remind|in|after|please|to)\\b"),
+                    " "
+                )
+                .replace("याद दिला देना", " ")
+                .replace("याद दिलाना", " ")
+                .replace("याद दिलाओ", " ")
+                .replace("याद दिला", " ")
+                .replace(
+                    Regex("(मुझे|बाद|में|की|कि|करना|दिलाना)"),
+                    " "
+                )
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .takeIf { it.isNotBlank() }
+
+            if (reminderText == null) {
+                return "किस बात की याद दिलाऊँ? उदाहरण: 10 मिनट बाद पानी पीने की याद दिलाना।"
+            }
+
+            val id = (System.currentTimeMillis() % Int.MAX_VALUE)
+                .toInt()
+                .coerceAtLeast(1)
+
+            val scheduled = NightReminderScheduler.scheduleAfterMinutes(
+                context = ctx,
+                reminderId = id,
+                title = "NIGHT AI Reminder",
+                message = reminderText,
+                minutes = minutes
+            )
+
+            return if (scheduled) {
+                "ठीक है। मैं $minutes मिनट बाद याद दिलाऊँगा: $reminderText"
+            } else {
+                "Reminder सेट नहीं हो पाया। कृपया दोबारा कोशिश करें।"
+            }
+        }
+
         // ----- timer -----
         if (has(q, "timer", "टाइमर")) {
             val m = Regex("(\\d+)\\s*(minute|min|मिनट|second|sec|सेकंड|सेकेंड|घंटे|घंटा|hour|ghante)").find(q)
@@ -220,8 +292,9 @@ internal object PhoneBrain {
 
         // ----- Wi-Fi / Bluetooth -----
         if (has(q, "wifi", "wi-fi", "वाईफाई", "वाई-फाई", "वाईफ़ाई")) {
-            return openSettings(ctx, Settings.ACTION_WIFI_SETTINGS, "Wi-Fi की सेटिंग खोल दी है। Android खुद से ON/OFF करने नहीं देता, वहाँ से बदल लीजिए।")
+            return openSettings(ctx, Settings.ACTION_WIFI_SETTINGS, "Wi-Fi की सेटिंग खोल दी है। Android खुद से ON/OFF नहीं देता, वहाँ से बदल लीजिए।")
         }
+
         if (has(q, "bluetooth", "ब्लूटूथ")) {
             return openSettings(ctx, Settings.ACTION_BLUETOOTH_SETTINGS, "Bluetooth की सेटिंग खोल दी है। वहाँ से ON/OFF कर लीजिए।")
         }
@@ -277,8 +350,9 @@ internal object PhoneBrain {
         }
 
         if (has(q, "kya kar sakte", "क्या कर सकते", "what can you do", "madad", "मदद", "help")) {
-            return "मैं ये कर सकता हूँ: ऐप खोलना, कॉल करना, अलार्म और टाइमर लगाना, टॉर्च, volume, बैटरी, समय-तारीख बताना। Phone Control चालू हो तो screen पढ़ना, क्लिक, scroll, लिखना, back, home और screenshot भी।"
+            return "मैं ये कर सकता हूँ: ऐप खोलना, कॉल करना, अलार्म और टाइमर लगाना, Reminder, टॉर्च, volume, बैटरी, समय-तारीख बताना। Phone Control चालू हो तो screen पढ़ना, क्लिक, scroll, लिखना, back, home और screenshot भी।"
         }
+
         // NIGHT Offline Conversation Brain
         val brainReply = OfflineBrain.reply(raw)
 
@@ -287,7 +361,6 @@ internal object PhoneBrain {
         }
 
         return null
-        
     }
 
     // ---------- सहायक फंक्शन ----------
@@ -349,6 +422,7 @@ internal object PhoneBrain {
         val up = w.any {
             it in setOf("badhao", "बढ़ाओ", "बढ़ा", "up", "increase", "zyada", "ज्यादा", "ज़्यादा", "tez", "तेज")
         }
+
         val down = w.any {
             it in setOf("kam", "कम", "down", "decrease", "ghatao", "घटाओ", "धीमा", "dheema")
         }
@@ -377,6 +451,7 @@ internal object PhoneBrain {
 
         val pm = w.contains("pm") ||
             w.any { it in setOf("शाम", "रात", "दोपहर", "sham", "raat", "dopahar") }
+
         val am = w.contains("am") || w.any { it in setOf("सुबह", "subah") }
 
         if (pm && h < 12) h += 12
@@ -403,3 +478,4 @@ internal object PhoneBrain {
             ?: toks.filter { it !in stop }.joinToString(" ") { appAliases[it] ?: it }
     }
 }
+
