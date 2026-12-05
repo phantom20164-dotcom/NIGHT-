@@ -43,6 +43,8 @@ class OfflineVoiceEngine(
     private var errorStreak = 0
     private var lastToast = 0L
     private var lastSys = ""
+    private val api = NightApi(context)
+    private val serverHistory = mutableListOf<Pair<String, String>>()
 
     private val speakGuard = Runnable {
         sys("आवाज़ खत्म होने का संकेत नहीं मिला, फिर से सुन रहा हूँ")
@@ -401,7 +403,43 @@ class OfflineVoiceEngine(
         }
 
         if (onUnknown?.invoke(raw) == true) return
+        if (Config.isReady(context)) {
+            askServer(raw, t)
+            return
+        }
         speak(mind.talk(t))
+    }
+
+    // ---------------- server se poochna ----------------
+
+    private fun askServer(raw: String, t: String) {
+        speaking = true
+        recognizer?.cancel()
+        main.removeCallbacks(speakGuard)
+        Thread {
+            val result = try {
+                kotlinx.coroutines.runBlocking {
+                    api.chat(raw, serverHistory.toList())
+                }
+            } catch (e: Exception) {
+                null
+            }
+            main.post {
+                if (!running) return@post
+                if (result == null) {
+                    sys("सर्वर नहीं मिला, ऑफलाइन जवाब दे रही हूँ")
+                    speak(mind.talk(t))
+                } else {
+                    serverHistory.add("user" to raw)
+                    serverHistory.add("assistant" to result.reply)
+                    while (serverHistory.size > 24) serverHistory.removeAt(0)
+                    if (result.actions.isNotEmpty()) {
+                        sys("${result.actions.size} काम पुष्टि के लिए रुके हैं")
+                    }
+                    speak(result.reply)
+                }
+            }
+        }.start()
     }
 
     // ---------------- call ----------------
