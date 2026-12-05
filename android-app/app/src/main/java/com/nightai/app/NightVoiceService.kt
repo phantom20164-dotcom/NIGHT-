@@ -117,7 +117,8 @@ class NightVoiceService : Service() {
                     Manifest.permission.RECORD_AUDIO
                 ) == PackageManager.PERMISSION_GRANTED
 
-                if (!micGranted || !Config.isReady(this)) {
+                // अब server के बिना भी voice चलेगी (ऑफलाइन मोड)
+                if (!micGranted) {
                     stopVoiceService()
                     return START_NOT_STICKY
                 }
@@ -409,6 +410,11 @@ class NightVoiceService : Service() {
                     RecognizerIntent.EXTRA_PARTIAL_RESULTS,
                     false
                 )
+
+                putExtra(
+                    RecognizerIntent.EXTRA_PREFER_OFFLINE,
+                    true
+                )
             }
 
             recognizer?.startListening(speechIntent)
@@ -433,7 +439,25 @@ class NightVoiceService : Service() {
 
         if (!active) return
 
-        updateNotification("NIGHT जवाब तैयार कर रहा है")
+        updateNotification("NIGHT सोच रहा है")
+
+        // पहले ऑफलाइन: फोन कंट्रोल और बातचीत
+        val offline = try {
+            PhoneBrain.handle(applicationContext, message)
+        } catch (e: Exception) {
+            null
+        }
+
+        if (offline != null) {
+            speak(offline)
+            return
+        }
+
+        // बड़े सवाल: server तभी, जब सेट हो
+        if (!Config.isReady(this)) {
+            speak(PhoneBrain.fallback())
+            return
+        }
 
         scope.launch {
 
