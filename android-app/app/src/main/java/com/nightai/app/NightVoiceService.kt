@@ -6,7 +6,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -44,7 +43,6 @@ class NightVoiceService : Service() {
         private const val CHANNEL_ID = "night_voice_channel"
         private const val NOTIFICATION_ID = 301
 
-        // MainActivity इसी से जानती है कि voice चालू है या बंद
         private val _state = MutableStateFlow(false)
         val state: StateFlow<Boolean> = _state
 
@@ -62,12 +60,15 @@ class NightVoiceService : Service() {
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
 
+    // Offline recognizer first; fallback to system default when needed.
+    private var useSystemDefaultRecognizer = false
+    private var recognitionMode = NightSpeechMode.Mode.OFFLINE
+
     private var ttsReady = false
     private var active = false
     private var paused = false
     private var beepMuted = false
 
-    // beep (टन) की आवाज़ दबाने के लिए: सुनना शुरू होते ही थोड़ी देर music stream mute
     private val unmuteRunnable = Runnable { unmuteBeep() }
 
     private fun muteBeep() {
@@ -98,27 +99,37 @@ class NightVoiceService : Service() {
         beepMuted = false
     }
 
-    // Prefer Android on-device speech recognition for offline use.
-    // Hindi offline recognition requires a Hindi model installed on the phone.
     private fun newRecognizer(): SpeechRecognizer {
-        return if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
-        ) {
-            SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-        } else {
-            // Fallback to the phone's default recognition service.
-            SpeechRecognizer.createSpeechRecognizer(this)
+        if (useSystemDefaultRecognizer) {
+            recognitionMode = NightSpeechMode.Mode.SYSTEM_DEFAULT
+            return SpeechRecognizer.createSpeechRecognizer(this)
         }
+
+        val selection = NightSpeechMode.select(this)
+            ?: throw IllegalStateException("Speech recognition unavailable")
+
+        recognitionMode = selection.mode
+        return selection.recognizer
     }
 
-    // अगर बोलना शुरू होने की खबर न आए तो सुनना हमेशा के लिए न अटके
+    private fun shouldFallbackToSystemRecognizer(error: Int): Boolean {
+        if (recognitionMode != NightSpeechMode.Mode.OFFLINE) return false
+
+        return error == SpeechRecognizer.ERROR_NETWORK ||
+            error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+            error == SpeechRecognizer.ERROR_SERVER ||
+            error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED ||
+            error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+            error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
+    }
+
     private val speakGuard = Runnable {
         if (speaking) {
             speaking = false
             scheduleListening()
         }
     }
+
     private var listening = false
     private var speaking = false
     private var retryDelay = 1000L
@@ -154,7 +165,6 @@ class NightVoiceService : Service() {
 
                 if (active) return START_NOT_STICKY
 
-                // सबसे पहले हमेशा startForeground, वरना Android app crash कर देता है
                 try {
                     val notification = makeNotification("NIGHT तैयार है")
 
@@ -177,7 +187,6 @@ class NightVoiceService : Service() {
                     Manifest.permission.RECORD_AUDIO
                 ) == PackageManager.PERMISSION_GRANTED
 
-                // अब server के बिना भी voice चलेगी (ऑफलाइन मोड)
                 if (!micGranted) {
                     stopVoiceService()
                     return START_NOT_STICKY
@@ -297,7 +306,6 @@ class NightVoiceService : Service() {
         val onInit = TextToSpeech.OnInitListener { status ->
 
             if (status != TextToSpeech.SUCCESS && enginePackage != null) {
-                // Google TTS नहीं मिला तो फ़ोन का default engine आज़माओ
                 tts?.runCatching { shutdown() }
                 tts = null
                 initializeTts(null)
@@ -318,8 +326,9 @@ class NightVoiceService : Service() {
                 ) {
                     engine.setLanguage(Locale.US)
 
-                    // Hindi आवाज़ फ़ोन में नहीं है: इसी वजह से बोलना चुप या अजीब होता है
-                    updateNotification("Hindi आवाज़ डाउनलोड करें: Settings > Text-to-speech")
+                    updateNotification(
+                        "Hindi आवाज़ डाउनलोड करें: Settings > Text-to-speech"
+                    )
 
                     try {
                         startActivity(
@@ -368,7 +377,6 @@ class NightVoiceService : Service() {
                 }
 
             } else {
-
                 ttsReady = false
             }
         }
@@ -380,18 +388,24 @@ class NightVoiceService : Service() {
         }
     }
 
-    // Female awaaz chunna: pehle "female" naam wali voice, warna pitch thoda upar
     private fun applyFemaleVoice(engine: TextToSpeech) {
         try {
             val lang = engine.language?.language ?: "hi"
+
             val all = engine.voices?.filter {
                 it.locale.language == lang &&
                     !it.isNetworkConnectionRequired &&
-                    !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+                    !it.features.contains(
+                        TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED
+                    )
             }.orEmpty()
 
-            val female = all.firstOrNull { it.name.contains("female", true) }
-                ?: all.firstOrNull { it.name.contains("-hia-") || it.name.contains("-hic-") }
+            val female = all.firstOrNull {
+                it.name.contains("female", true)
+            } ?: all.firstOrNull {
+                it.name.contains("-hia-") ||
+                    it.name.contains("-hic-")
+            }
 
             if (female != null) {
                 engine.voice = female
@@ -399,17 +413,19 @@ class NightVoiceService : Service() {
 
             engine.setPitch(1.2f)
             engine.setSpeechRate(1.0f)
+
         } catch (e: Exception) {
             engine.setPitch(1.25f)
         }
-    }    
+    }
 
-        private fun scheduleListening() {
+    private fun scheduleListening() {
 
         if (!active || paused || listening || speaking) return
 
         handler.removeCallbacks(retryRunnable)
-                handler.postDelayed(
+
+        handler.postDelayed(
             retryRunnable,
             retryDelay
         )
@@ -474,6 +490,13 @@ class NightVoiceService : Service() {
 
                         listening = false
 
+                        val trySystemFallback =
+                            shouldFallbackToSystemRecognizer(error)
+
+                        if (trySystemFallback) {
+                            useSystemDefaultRecognizer = true
+                        }
+
                         recognizer?.runCatching {
                             destroy()
                         }
@@ -482,38 +505,52 @@ class NightVoiceService : Service() {
 
                         if (active) {
 
-                            // pehle error dikhao, chup-chap fail na ho
                             val errText = when (error) {
                                 SpeechRecognizer.ERROR_NO_MATCH,
                                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
                                     "NIGHT आपकी आवाज सुन रहा है"
+
                                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
                                     "माइक की अनुमति नहीं है"
+
                                 SpeechRecognizer.ERROR_NETWORK,
                                 SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
                                     "इंटरनेट जाँचें (voice error $error)"
+
                                 else ->
                                     "Voice error कोड $error"
                             }
-                            updateNotification(errText)
 
-                            retryDelay = when (error) {
+                            if (trySystemFallback) {
+                                updateNotification(
+                                    "Offline Hindi मॉडल उपलब्ध नहीं; Default Voice आज़मा रहा है"
+                                )
+                                retryDelay = 700L
+                            } else {
+                                updateNotification(errText)
+                            }
 
-                                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                                    10000L
+                            retryDelay = if (trySystemFallback) {
+                                700L
+                            } else {
+                                when (error) {
 
-                                SpeechRecognizer.ERROR_NETWORK,
-                                SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                                    5000L
+                                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                                        10000L
 
-                                SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
-                                    3000L
+                                    SpeechRecognizer.ERROR_NETWORK,
+                                    SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                                        5000L
 
-                                11, 12, 13 -> // server disconnected / language errors
-                                    4000L
+                                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
+                                        3000L
 
-                                else ->
-                                    1500L
+                                    11, 12, 13 ->
+                                        4000L
+
+                                    else ->
+                                        1500L
+                                }
                             }
 
                             scheduleListening()
@@ -550,50 +587,24 @@ class NightVoiceService : Service() {
                 }
             )
 
-            val speechIntent = Intent(
-                RecognizerIntent.ACTION_RECOGNIZE_SPEECH
+            val speechIntent = NightSpeechMode.createIntent(
+                this,
+                recognitionMode
             ).apply {
 
-                putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                )
-
-                putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE,
-                    "hi-IN"
-                )
-
-                putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE,
-                    "hi-IN"
-                )
-
-                putExtra(
-                    RecognizerIntent.EXTRA_PARTIAL_RESULTS,
-                    false
-                )
-
-                // Prefer offline recognition; actual availability depends on the installed speech model.
-                putExtra(
-                    RecognizerIntent.EXTRA_PREFER_OFFLINE,
-                    true
-                )
-
-                // बात पूरी होने तक रुको: बीच में सुनना न कटे
                 putExtra(
                     RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
                     2500L
                 )
+
                 putExtra(
                     RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
                     2000L
                 )
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
             }
 
             muteBeep()
+
             handler.removeCallbacks(unmuteRunnable)
             handler.postDelayed(unmuteRunnable, 700L)
 
@@ -621,7 +632,7 @@ class NightVoiceService : Service() {
 
         updateNotification("NIGHT सोच रहा है")
 
-        // 1. सबसे पहले फोन कंट्रोल और पहले से उपलब्ध ऑफलाइन कमांड
+        // 1. Phone commands and existing offline commands
         val phoneReply = try {
             PhoneBrain.handle(applicationContext, message)
         } catch (e: Exception) {
@@ -633,7 +644,7 @@ class NightVoiceService : Service() {
             return
         }
 
-        // 2. अतिरिक्त ऑफलाइन बातचीत
+        // 2. Offline conversation
         val offlineReply = try {
             OfflineConversationBrain.answer(message)
         } catch (e: Exception) {
@@ -645,7 +656,7 @@ class NightVoiceService : Service() {
             return
         }
 
-        // 3. इंटरनेट/server उपलब्ध न हो तो सुरक्षित offline fallback
+        // 3. Offline fallback if server is unavailable
         if (!Config.isReady(this)) {
             speak(
                 "यह सवाल मेरी Offline जानकारी में अभी उपलब्ध नहीं है। इंटरनेट कनेक्शन मिलने पर मैं बेहतर जवाब दे सकूँगा।"
@@ -658,163 +669,4 @@ class NightVoiceService : Service() {
             try {
                 val result = api.chat(
                     message,
-                    history
-                )
-
-                if (!active) return@launch
-
-                history.add("user" to message)
-                history.add("assistant" to result.reply)
-
-                while (history.size > 24) {
-                    history.removeAt(0)
-                }
-
-                updateNotification("NIGHT जवाब दे रहा है")
-                speak(result.reply)
-
-            } catch (e: Exception) {
-                if (active) {
-                    speak(
-                        "अभी Online Server से कनेक्शन नहीं हो पाया। मैं Offline Mode में तैयार हूँ।"
-                    )
-                }
-            }
-        }
-    }
-
-    private fun speak(message: String) {
-
-        if (!active) return
-
-        unmuteBeep()
-
-        if (!ttsReady || tts == null) {
-            updateNotification("आवाज़ (TTS) अभी तैयार नहीं है")
-            scheduleListening()
-            return
-        }
-
-        val cleanMessage = message
-            .replace(Regex("[*#_`>]"), "")
-            .take(3500)
-
-        speaking = true
-        handler.removeCallbacks(speakGuard)
-        handler.postDelayed(speakGuard, 8000L + cleanMessage.length * 120L)
-
-        val result = tts?.speak(
-            cleanMessage,
-            TextToSpeech.QUEUE_FLUSH,
-            null,
-            "night-background-reply"
-        )
-
-        if (result == TextToSpeech.ERROR) {
-            handler.removeCallbacks(speakGuard)
-            speaking = false
-            scheduleListening()
-        }
-    }
-
-    // माइक छोड़ देता है ताकि Gboard की आवाज़ से टाइपिंग चल सके
-    private fun pauseVoice() {
-
-        if (!active) return
-
-        paused = true
-        listening = false
-        speaking = false
-
-        handler.removeCallbacksAndMessages(null)
-        unmuteBeep()
-
-        recognizer?.runCatching {
-            cancel()
-            destroy()
-        }
-
-        recognizer = null
-
-        tts?.runCatching { stop() }
-
-        getSystemService(NotificationManager::class.java).notify(
-            NOTIFICATION_ID,
-            makeNotification("रुका हुआ है, माइक खाली है")
-        )
-    }
-
-    private fun resumeVoice() {
-
-        if (!active) return
-
-        paused = false
-        retryDelay = 1000L
-
-        getSystemService(NotificationManager::class.java).notify(
-            NOTIFICATION_ID,
-            makeNotification("NIGHT तैयार है")
-        )
-
-        scheduleListening()
-    }
-
-    private fun stopVoiceService() {
-
-        paused = false
-
-        active = false
-        setRunning(false)
-        listening = false
-        speaking = false
-
-        handler.removeCallbacksAndMessages(null)
-        unmuteBeep()
-
-        recognizer?.runCatching {
-            cancel()
-            destroy()
-        }
-
-        recognizer = null
-
-        tts?.runCatching {
-            stop()
-        }
-
-        stopForeground(STOP_FOREGROUND_REMOVE)
-
-        stopSelf()
-    }
-
-    override fun onDestroy() {
-
-        active = false
-        setRunning(false)
-
-        handler.removeCallbacksAndMessages(null)
-        unmuteBeep()
-
-        recognizer?.runCatching {
-            cancel()
-            destroy()
-        }
-
-        recognizer = null
-
-        tts?.runCatching {
-            stop()
-            shutdown()
-        }
-
-        tts = null
-
-        scope.cancel()
-
-        super.onDestroy()
-    }
-
-    override fun onBind(intent: Intent?): IBinder? {
-        return null
-    }
-}
+                    
