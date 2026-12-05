@@ -1,4 +1,3 @@
-
 package com.nightai.app
 
 import android.content.Context
