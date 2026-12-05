@@ -28,19 +28,20 @@ import java.util.Locale
 
 class NightVoiceService : Service() {
 
-    companion object {
+         companion object {
         const val ACTION_START = "com.nightai.app.START_VOICE"
         const val ACTION_STOP = "com.nightai.app.STOP_VOICE"
 
         private const val CHANNEL_ID = "night_voice_channel"
         private const val NOTIFICATION_ID = 301
-    }
 
-    private val handler = Handler(Looper.getMainLooper())
+        private val _state = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val state: kotlinx.coroutines.flow.StateFlow<Boolean> = _state
 
-    private val scope = CoroutineScope(
-        SupervisorJob() + Dispatchers.Main
-    )
+        internal fun setRunning(value: Boolean) {
+            _state.value = value
+        }
+         }
 
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
