@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">NIGHT</string>
+    <string name="accessibility_description">NIGHT आपकी आवाज़ के आदेश पर स्क्रीन पढ़ने, क्लिक करने और फोन चलाने में मदद करता है। यह सारा काम सिर्फ आपके फोन पर होता है।</string>
 </resources>
