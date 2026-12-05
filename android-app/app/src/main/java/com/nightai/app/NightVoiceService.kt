@@ -50,25 +50,37 @@ class NightVoiceService : Service() {
         }
         if (isRunning) return START_STICKY
 
-        createChannel()
-        val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        } else {
-            startForeground(NOTIF_ID, notification)
+        try {
+            createChannel()
+            val notification = buildNotification()
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else {
+                startForeground(NOTIF_ID, notification)
+            }
+
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nightai:voice").apply { acquire() }
+
+            engine = OfflineVoiceEngine(
+                context = applicationContext,
+                onReply = { NightBus.onLine?.invoke("NIGHT: $it") },
+                onHeard = { NightBus.onLine?.invoke("तुम: $it") }
+            )
+            engine?.start()
+            isRunning = true
+            return START_STICKY
+        } catch (e: Exception) {
+            // क्रैश नहीं होगा; कारण "बातचीत" स्क्रीन में लिख दिया जाएगा
+            try {
+                NightData.init(applicationContext)
+                NightData.addLog("s", "सर्विस शुरू नहीं हुई: ${e.javaClass.simpleName} ${e.message ?: ""}")
+            } catch (_: Exception) {
+            }
+            isRunning = false
+            stopSelf()
+            return START_NOT_STICKY
         }
-
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nightai:voice").apply { acquire() }
-
-        engine = OfflineVoiceEngine(
-            context = applicationContext,
-            onReply = { NightBus.onLine?.invoke("NIGHT: $it") },
-            onHeard = { NightBus.onLine?.invoke("तुम: $it") }
-        )
-        engine?.start()
-        isRunning = true
-        return START_STICKY
     }
 
     private fun shutdown() {
@@ -110,11 +122,16 @@ class NightVoiceService : Service() {
         )
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL_ID)
         else Notification.Builder(this)
+        @Suppress("DEPRECATION")
         return b.setContentTitle("NIGHT AI")
             .setContentText("सुन रहा हूँ... बंद करने के लिए नीचे दबाओ")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(openIntent)
-            .addAction(Notification.Action.Builder(null, "बंद करो", stopIntent).build())
+            .addAction(
+                Notification.Action.Builder(
+                    android.R.drawable.ic_media_pause, "बंद करो", stopIntent
+                ).build()
+            )
             .setOngoing(true)
             .build()
     }
