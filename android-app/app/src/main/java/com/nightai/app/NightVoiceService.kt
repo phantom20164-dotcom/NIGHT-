@@ -81,7 +81,7 @@ class NightVoiceService : Service() {
                 0
             )
             beepMuted = true
-        } catch (e: Exception) {
+        } catch (_: Exception) {
         }
     }
 
@@ -94,7 +94,7 @@ class NightVoiceService : Service() {
                 AudioManager.ADJUST_UNMUTE,
                 0
             )
-        } catch (e: Exception) {
+        } catch (_: Exception) {
         }
         beepMuted = false
     }
@@ -177,7 +177,7 @@ class NightVoiceService : Service() {
                     } else {
                         startForeground(NOTIFICATION_ID, notification)
                     }
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                     stopVoiceService()
                     return START_NOT_STICKY
                 }
@@ -199,30 +199,20 @@ class NightVoiceService : Service() {
                 scheduleListening()
             }
 
-            ACTION_STOP -> {
-                stopVoiceService()
-            }
+            ACTION_STOP -> stopVoiceService()
 
-            ACTION_PAUSE -> {
-                pauseVoice()
-            }
+            ACTION_PAUSE -> pauseVoice()
 
-            ACTION_RESUME -> {
-                resumeVoice()
-            }
+            ACTION_RESUME -> resumeVoice()
 
-            else -> {
-                stopVoiceService()
-            }
+            else -> stopVoiceService()
         }
 
         return START_NOT_STICKY
     }
 
     private fun createNotificationChannel() {
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "NIGHT Voice Assistant",
@@ -237,9 +227,7 @@ class NightVoiceService : Service() {
         }
     }
 
-    private fun makeNotification(
-        message: String
-    ): Notification {
+    private fun makeNotification(message: String): Notification {
 
         val stopIntent = Intent(
             this,
@@ -267,10 +255,7 @@ class NightVoiceService : Service() {
                 PendingIntent.FLAG_IMMUTABLE
         )
 
-        return NotificationCompat.Builder(
-            this,
-            CHANNEL_ID
-        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("NIGHT AI")
             .setContentText(message)
@@ -278,7 +263,7 @@ class NightVoiceService : Service() {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .addAction(
                 android.R.drawable.ic_media_pause,
-                if (paused) "चालू करें" else "रोकें (Gboard माइक)",
+                if (paused) "चालू करें" else "रोकें",
                 pendingToggle
             )
             .addAction(
@@ -290,7 +275,6 @@ class NightVoiceService : Service() {
     }
 
     private fun updateNotification(message: String) {
-
         if (!active || paused) return
 
         getSystemService(
@@ -327,7 +311,7 @@ class NightVoiceService : Service() {
                     engine.setLanguage(Locale.US)
 
                     updateNotification(
-                        "Hindi आवाज़ डाउनलोड करें: Settings > Text-to-speech"
+                        "Hindi आवाज़ के लिए TTS भाषा डाउनलोड करें"
                     )
 
                     try {
@@ -335,7 +319,7 @@ class NightVoiceService : Service() {
                             Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         )
-                    } catch (e: Exception) {
+                    } catch (_: Exception) {
                     }
                 }
 
@@ -414,13 +398,12 @@ class NightVoiceService : Service() {
             engine.setPitch(1.2f)
             engine.setSpeechRate(1.0f)
 
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             engine.setPitch(1.25f)
         }
     }
 
     private fun scheduleListening() {
-
         if (!active || paused || listening || speaking) return
 
         handler.removeCallbacks(retryRunnable)
@@ -446,16 +429,13 @@ class NightVoiceService : Service() {
         }
 
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-
             updateNotification("Voice Recognition उपलब्ध नहीं है")
-
             retryDelay = 10000L
             scheduleListening()
             return
         }
 
         try {
-
             handler.removeCallbacks(retryRunnable)
 
             recognizer?.runCatching {
@@ -466,20 +446,16 @@ class NightVoiceService : Service() {
             recognizer = newRecognizer()
 
             recognizer?.setRecognitionListener(
-
                 object : RecognitionListener {
 
                     override fun onReadyForSpeech(params: Bundle?) {
                         listening = true
                         retryDelay = 1000L
-
                         updateNotification("NIGHT आपकी आवाज सुन रहा है")
                     }
 
                     override fun onBeginningOfSpeech() {}
-
                     override fun onRmsChanged(rmsdB: Float) {}
-
                     override fun onBufferReceived(buffer: ByteArray?) {}
 
                     override fun onEndOfSpeech() {
@@ -523,9 +499,8 @@ class NightVoiceService : Service() {
 
                             if (trySystemFallback) {
                                 updateNotification(
-                                    "Offline Hindi मॉडल उपलब्ध नहीं; Default Voice आज़मा रहा है"
+                                    "Default Voice Recognition आज़मा रहा है"
                                 )
-                                retryDelay = 700L
                             } else {
                                 updateNotification(errText)
                             }
@@ -534,7 +509,6 @@ class NightVoiceService : Service() {
                                 700L
                             } else {
                                 when (error) {
-
                                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
                                         10000L
 
@@ -545,11 +519,9 @@ class NightVoiceService : Service() {
                                     SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
                                         3000L
 
-                                    11, 12, 13 ->
-                                        4000L
+                                    11, 12, 13 -> 4000L
 
-                                    else ->
-                                        1500L
+                                    else -> 1500L
                                 }
                             }
 
@@ -582,7 +554,6 @@ class NightVoiceService : Service() {
                     }
 
                     override fun onPartialResults(partialResults: Bundle?) {}
-
                     override fun onEvent(eventType: Int, params: Bundle?) {}
                 }
             )
@@ -610,7 +581,7 @@ class NightVoiceService : Service() {
 
             recognizer?.startListening(speechIntent)
 
-        } catch (e: Exception) {
+        } catch (_: Exception) {
 
             listening = false
 
@@ -619,9 +590,7 @@ class NightVoiceService : Service() {
             }
 
             recognizer = null
-
             retryDelay = 3000L
-
             scheduleListening()
         }
     }
@@ -632,10 +601,9 @@ class NightVoiceService : Service() {
 
         updateNotification("NIGHT सोच रहा है")
 
-        // Phone commands
         val phoneReply = try {
             PhoneBrain.handle(applicationContext, message)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
 
@@ -644,10 +612,9 @@ class NightVoiceService : Service() {
             return
         }
 
-        // Offline conversation
         val offlineReply = try {
-            LocalBrain.answer(message)
-        } catch (e: Exception) {
+            OfflineConversationBrain.answer(message)
+        } catch (_: Exception) {
             null
         }
 
@@ -656,7 +623,6 @@ class NightVoiceService : Service() {
             return
         }
 
-        // Offline fallback if server is unavailable
         if (!Config.isReady(this)) {
             speak(
                 "यह सवाल मेरी Offline जानकारी में अभी उपलब्ध नहीं है। इंटरनेट कनेक्शन मिलने पर मैं बेहतर जवाब दे सकूँगा।"
@@ -664,7 +630,6 @@ class NightVoiceService : Service() {
             return
         }
 
-        // Online AI
         scope.launch {
             try {
                 val result = api.chat(message, history.toList())
@@ -673,4 +638,22 @@ class NightVoiceService : Service() {
                 history.add("assistant" to result.reply)
 
                 while (history.size > 24) {
-          
+                    history.removeAt(0)
+                }
+
+                speak(result.reply)
+
+            } catch (_: Exception) {
+
+                val fallback = OfflineConversationBrain.answer(message)
+                    ?: PhoneBrain.fallback()
+
+                history.add("user" to message)
+                history.add("assistant" to fallback)
+
+                while (history.size > 24) {
+                    history.removeAt(0)
+                }
+
+                speak(fallback)
+      
