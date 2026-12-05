@@ -37,6 +37,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -324,10 +327,16 @@ class MainActivity : ComponentActivity() {
                 .fillMaxSize()
                 .background(Color(0xFF05070F))
                 .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Title("सेटिंग")
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                Surface(color = Color.Transparent, contentColor = Color.White) {
+                    ServerSettingsSection()
+                }
+            }
             Btn("लड़के की आवाज़") {
                 NightData.setFact("voice", "boy")
                 settingsMsg = "लड़के की आवाज़ चुनी गई।"
