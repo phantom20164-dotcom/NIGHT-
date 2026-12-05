@@ -4,9 +4,11 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -23,25 +25,34 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.util.Locale
 
 class NightVoiceService : Service() {
 
-         companion object {
+    companion object {
         const val ACTION_START = "com.nightai.app.START_VOICE"
         const val ACTION_STOP = "com.nightai.app.STOP_VOICE"
 
         private const val CHANNEL_ID = "night_voice_channel"
         private const val NOTIFICATION_ID = 301
 
-        private val _state = kotlinx.coroutines.flow.MutableStateFlow(false)
-        val state: kotlinx.coroutines.flow.StateFlow<Boolean> = _state
+        // MainActivity इसी से जानती है कि voice चालू है या बंद
+        private val _state = MutableStateFlow(false)
+        val state: StateFlow<Boolean> = _state
 
         internal fun setRunning(value: Boolean) {
             _state.value = value
         }
-         }
+    }
+
+    private val handler = Handler(Looper.getMainLooper())
+
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main
+    )
 
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
@@ -81,52 +92,41 @@ class NightVoiceService : Service() {
 
             ACTION_START -> {
 
-                if (active) {
-                    return START_NOT_STICKY
-                }
+                if (active) return START_NOT_STICKY
 
-                if (!Config.isReady(this)) {
-                    stopSelf()
-                    return START_NOT_STICKY
-                }
-
-                if (
-                    ContextCompat.checkSelfPermission(
-                        this,
-                        Manifest.permission.RECORD_AUDIO
-                    ) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    stopSelf()
-                    return START_NOT_STICKY
-                }
-
+                // सबसे पहले हमेशा startForeground, वरना Android app crash कर देता है
                 try {
+                    val notification = makeNotification("NIGHT तैयार है")
 
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-
                         startForeground(
                             NOTIFICATION_ID,
-                            makeNotification("NIGHT तैयार है"),
-                            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                            notification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                         )
-
                     } else {
-
-                        startForeground(
-                            NOTIFICATION_ID,
-                            makeNotification("NIGHT तैयार है")
-                        )
+                        startForeground(NOTIFICATION_ID, notification)
                     }
-
-                    active = true
-                    retryDelay = 1000L
-
-                    scheduleListening()
-
                 } catch (e: Exception) {
-
                     stopVoiceService()
+                    return START_NOT_STICKY
                 }
+
+                val micGranted = ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+
+                if (!micGranted || !Config.isReady(this)) {
+                    stopVoiceService()
+                    return START_NOT_STICKY
+                }
+
+                active = true
+                setRunning(true)
+                retryDelay = 1000L
+
+                scheduleListening()
             }
 
             ACTION_STOP -> {
@@ -134,7 +134,7 @@ class NightVoiceService : Service() {
             }
 
             else -> {
-                stopSelf()
+                stopVoiceService()
             }
         }
 
@@ -168,12 +168,12 @@ class NightVoiceService : Service() {
             NightVoiceService::class.java
         ).setAction(ACTION_STOP)
 
-        val pendingStop = android.app.PendingIntent.getService(
+        val pendingStop = PendingIntent.getService(
             this,
             302,
             stopIntent,
-            android.app.PendingIntent.FLAG_UPDATE_CURRENT or
-                android.app.PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE
         )
 
         return NotificationCompat.Builder(
@@ -227,30 +227,19 @@ class NightVoiceService : Service() {
                 engine.setOnUtteranceProgressListener(
                     object : UtteranceProgressListener() {
 
-                        override fun onStart(
-                            utteranceId: String?
-                        ) {
+                        override fun onStart(utteranceId: String?) {
                             speaking = true
                         }
 
-                        override fun onDone(
-                            utteranceId: String?
-                        ) {
+                        override fun onDone(utteranceId: String?) {
                             speaking = false
-
-                            handler.post {
-                                scheduleListening()
-                            }
+                            handler.post { scheduleListening() }
                         }
 
-                        override fun onError(
-                            utteranceId: String?
-                        ) {
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
                             speaking = false
-
-                            handler.post {
-                                scheduleListening()
-                            }
+                            handler.post { scheduleListening() }
                         }
                     }
                 )
@@ -296,9 +285,7 @@ class NightVoiceService : Service() {
 
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
 
-            updateNotification(
-                "Voice Recognition उपलब्ध नहीं है"
-            )
+            updateNotification("Voice Recognition उपलब्ध नहीं है")
 
             retryDelay = 10000L
             scheduleListening()
@@ -320,24 +307,18 @@ class NightVoiceService : Service() {
 
                 object : RecognitionListener {
 
-                    override fun onReadyForSpeech(
-                        params: Bundle?
-                    ) {
+                    override fun onReadyForSpeech(params: Bundle?) {
                         listening = true
                         retryDelay = 1000L
 
-                        updateNotification(
-                            "NIGHT आपकी आवाज सुन रहा है"
-                        )
+                        updateNotification("NIGHT आपकी आवाज सुन रहा है")
                     }
 
                     override fun onBeginningOfSpeech() {}
 
                     override fun onRmsChanged(rmsdB: Float) {}
 
-                    override fun onBufferReceived(
-                        buffer: ByteArray?
-                    ) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
 
                     override fun onEndOfSpeech() {
                         listening = false
@@ -375,9 +356,7 @@ class NightVoiceService : Service() {
                         }
                     }
 
-                    override fun onResults(
-                        results: Bundle?
-                    ) {
+                    override fun onResults(results: Bundle?) {
 
                         listening = false
 
@@ -395,23 +374,15 @@ class NightVoiceService : Service() {
                         recognizer = null
 
                         if (message.isNotBlank()) {
-
                             processMessage(message)
-
                         } else {
-
                             scheduleListening()
                         }
                     }
 
-                    override fun onPartialResults(
-                        results: Bundle?
-                    ) {}
+                    override fun onPartialResults(partialResults: Bundle?) {}
 
-                    override fun onEvent(
-                        eventType: Int,
-                        params: Bundle?
-                    ) {}
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
                 }
             )
 
@@ -462,9 +433,7 @@ class NightVoiceService : Service() {
 
         if (!active) return
 
-        updateNotification(
-            "NIGHT जवाब तैयार कर रहा है"
-        )
+        updateNotification("NIGHT जवाब तैयार कर रहा है")
 
         scope.launch {
 
@@ -484,19 +453,14 @@ class NightVoiceService : Service() {
                     history.removeAt(0)
                 }
 
-                updateNotification(
-                    "NIGHT जवाब दे रहा है"
-                )
+                updateNotification("NIGHT जवाब दे रहा है")
 
                 speak(result.reply)
 
             } catch (e: Exception) {
 
                 if (active) {
-
-                    speak(
-                        "माफ कीजिए, अभी सर्वर से कनेक्शन नहीं हो पाया।"
-                    )
+                    speak("माफ कीजिए, अभी सर्वर से कनेक्शन नहीं हो पाया।")
                 }
             }
         }
@@ -507,7 +471,6 @@ class NightVoiceService : Service() {
         if (!active) return
 
         if (!ttsReady || tts == null) {
-
             scheduleListening()
             return
         }
@@ -532,6 +495,7 @@ class NightVoiceService : Service() {
     private fun stopVoiceService() {
 
         active = false
+        setRunning(false)
         listening = false
         speaking = false
 
@@ -556,6 +520,7 @@ class NightVoiceService : Service() {
     override fun onDestroy() {
 
         active = false
+        setRunning(false)
 
         handler.removeCallbacksAndMessages(null)
 
@@ -582,4 +547,3 @@ class NightVoiceService : Service() {
         return null
     }
 }
-    
