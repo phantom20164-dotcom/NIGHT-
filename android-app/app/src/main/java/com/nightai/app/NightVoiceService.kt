@@ -667,6 +667,6 @@ class NightVoiceService : Service() {
         // 4. Online AI fallback
         scope.launch {
             try {
-                val result = api.chat(
-                    message,
-                    
+                val result = api.chat(message, history.toList())
+
+                histor
