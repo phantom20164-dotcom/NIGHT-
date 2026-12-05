@@ -24,6 +24,9 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -39,8 +42,18 @@ class NightVoiceService : Service() {
         private const val CHANNEL_ID = "night_voice_channel"
         private const val NOTIF_ID = 1101
 
+        // MainActivity इसी state को देखकर circle घुमाता है
+        private val _state = MutableStateFlow(false)
+        val state: StateFlow<Boolean> = _state.asStateFlow()
+
         @Volatile
         var isRunning: Boolean = false
+            private set
+
+        private fun setRunning(value: Boolean) {
+            isRunning = value
+            _state.value = value
+        }
 
         fun start(context: Context) {
             val i = Intent(context, NightVoiceService::class.java).setAction(ACTION_START)
@@ -73,7 +86,7 @@ class NightVoiceService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        isRunning = true
+        setRunning(true)
         destroyed = false
         createChannel()
         initTts()
@@ -96,7 +109,7 @@ class NightVoiceService : Service() {
 
     override fun onDestroy() {
         destroyed = true
-        isRunning = false
+        setRunning(false)
         mainHandler.removeCallbacksAndMessages(null)
         releaseRecognizer()
         try {
@@ -158,7 +171,7 @@ class NightVoiceService : Service() {
                 startForeground(NOTIF_ID, n)
             }
         } catch (e: Exception) {
-            // अगर मंज़ूरी/permission की दिक्कत हो तो crash की जगह service बंद कर दो
+            // अगर permission की दिक्कत हो तो crash की जगह service बंद कर दो
             stopSelf()
         }
     }
@@ -391,7 +404,6 @@ class NightVoiceService : Service() {
 
         if (isOnline()) {
             // यहाँ आप अपना online AI/API लगा सकते हैं।
-            // अभी यह offline जवाब पर चलता है, ताकि कुछ टूटे नहीं।
             val online = onlineReply(text)
             speak(online ?: offlineReply(lower, text))
         } else {
@@ -399,8 +411,7 @@ class NightVoiceService : Service() {
         }
     }
 
-    // इंटरनेट वाला जवाब। अपना API जोड़ना हो तो यहीं जोड़ें।
-    // null लौटाने पर अपने आप offline जवाब चलेगा।
+    // इंटरनेट वाला जवाब। null लौटाने पर अपने आप offline जवाब चलेगा।
     private fun onlineReply(text: String): String? {
         return null
     }
