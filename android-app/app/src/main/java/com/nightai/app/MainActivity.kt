@@ -5,53 +5,68 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.*
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         setContent { NightHome() }
     }
 }
 
 private data class ChatLine(val role: String, val text: String)
 
-private val NightBlack = Color(0xFF030609)
-private val NightBlue = Color(0xFF087FA8)
+private val NightBlack = Color(0xFF000000)
+private val NightBlue = Color(0xFF1E90FF)
 private val NightCyan = Color(0xFF62E8FF)
 private val NightPurple = Color(0xFF9B70FF)
+
+private fun ringColor(phase: Float): Color {
+    val t = (sin(phase * 0.7f) + 1f) / 2f
+    val u = (sin(phase * 0.4f + 1.5f) + 1f) / 2f * 0.55f
+    return lerp(lerp(NightBlue, NightCyan, t), NightPurple, u)
+}
 
 @Composable
 private fun NightHome() {
@@ -60,44 +75,70 @@ private fun NightHome() {
     val api = remember { NightApi(context) }
 
     val messages = remember { mutableStateListOf<ChatLine>() }
+    val listState = rememberLazyListState()
 
     var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var listening by remember { mutableStateOf(false) }
     var chatOpen by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
-    var statusText by remember { mutableStateOf("NIGHT तैयार है") }
+    var hint by remember { mutableStateOf<String?>(null) }
+
+    val running by NightVoiceService.state.collectAsState()
+
+    var angle by remember { mutableFloatStateOf(0f) }
+    var phase by remember { mutableFloatStateOf(0f) }
+    val speed by rememberUpdatedState(if (busy) 220f else 70f)
+
+    // circle तभी घूमेगा और रंग बदलेगा जब voice चालू हो
+    LaunchedEffect(running) {
+        if (running) {
+            var last = withFrameNanos { it }
+            while (true) {
+                val now = withFrameNanos { it }
+                val dt = (now - last) / 1_000_000_000f
+                last = now
+                angle = (angle + dt * speed) % 360f
+                phase += dt
+            }
+        }
+    }
+
+    LaunchedEffect(hint) {
+        if (hint != null) {
+            delay(3500)
+            hint = null
+        }
+    }
+
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    }
 
     fun startVoice() {
+        if (!Config.isReady(context)) {
+            hint = "Settings में Server URL और Token डालें (circle पर double tap करें)"
+            return
+        }
         try {
             val i = Intent(context, NightVoiceService::class.java).apply {
                 action = NightVoiceService.ACTION_START
             }
             ContextCompat.startForegroundService(context, i)
-            listening = true
-            statusText = "NIGHT सुन रहा है..."
         } catch (_: Exception) {
-            listening = false
-            statusText = "Voice शुरू नहीं हो पाया"
+            hint = "Voice शुरू नहीं हो पाया"
         }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
-            startVoice()
-        } else {
-            statusText = "Voice के लिए Microphone permission जरूरी है"
-        }
+        if (granted) startVoice() else hint = "Voice के लिए Microphone permission जरूरी है"
     }
 
     fun toggleVoice() {
-        if (listening) {
+        if (running) {
             context.stopService(Intent(context, NightVoiceService::class.java))
-            listening = false
-            statusText = "NIGHT तैयार है"
         } else if (
             ContextCompat.checkSelfPermission(
                 context, Manifest.permission.RECORD_AUDIO
@@ -115,9 +156,7 @@ private fun NightHome() {
 
         messages.add(ChatLine("user", message))
         input = ""
-        chatOpen = true
 
-        // 1. Phone app launch command
         val app = LocalBrain.appName(message)
         if (app != null) {
             try {
@@ -132,111 +171,47 @@ private fun NightHome() {
             return
         }
 
-        // 2. Offline local answer
         val localAnswer = LocalBrain.answer(message)
         if (localAnswer != null) {
             messages.add(ChatLine("assistant", localAnswer))
-            statusText = "Offline जवाब तैयार है"
             return
         }
 
-        // 3. Only difficult questions go to server
         if (!Config.isReady(context)) {
             messages.add(
                 ChatLine(
                     "assistant",
-                    "मैं आपकी बात समझ रहा हूँ। इस सवाल का सही जवाब देने के लिए ऑनलाइन जानकारी चाहिए। अभी मैं सामान्य बातचीत और फोन के कुछ काम ऑफलाइन कर सकता हूँ।"
+                    "इस सवाल के लिए ऑनलाइन जानकारी चाहिए। पहले Settings में Server URL और Token डालें।"
                 )
             )
-            statusText = "Offline Mode"
             return
         }
 
         busy = true
-        statusText = "NIGHT सोच रहा है..."
-
         scope.launch {
             try {
-                val history = messages.dropLast(1).map {
-                    it.role to it.text
-                }
+                val history = messages.dropLast(1).map { it.role to it.text }
                 val result = api.chat(message, history)
-
                 messages.add(ChatLine("assistant", result.reply))
-
                 result.actions.forEach { action ->
                     messages.add(
-                        ChatLine(
-                            "assistant",
-                            "इस काम के लिए पुष्टि आवश्यक है: ${action.name}"
-                        )
+                        ChatLine("assistant", "इस काम के लिए पुष्टि आवश्यक है: ${action.name}")
                     )
                 }
-
-                statusText = "जवाब तैयार है"
-
             } catch (_: Exception) {
                 messages.add(
-                    ChatLine(
-                        "assistant",
-                        "अभी मुझे इस सवाल की जानकारी नहीं है। सामान्य बातचीत और फोन के काम हम ऑफलाइन जारी रख सकते हैं।"
-                    )
+                    ChatLine("assistant", "अभी सर्वर से जवाब नहीं मिल पाया। थोड़ी देर बाद कोशिश करें।")
                 )
-                statusText = "Offline Mode"
             } finally {
                 busy = false
             }
         }
     }
 
-    val transition = rememberInfiniteTransition(label = "night-eye")
-
-    val rotation by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = when {
-                    busy -> 1200
-                    listening -> 1800
-                    else -> 9000
-                },
-                easing = LinearEasing
-            )
-        ),
-        label = "eye-rotation"
-    )
-
-    val innerRotation by transition.animateFloat(
-        initialValue = 360f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(6500, easing = LinearEasing)
-        ),
-        label = "inner-rotation"
-    )
-
-    val pulse by transition.animateFloat(
-        initialValue = 0.96f,
-        targetValue = if (listening || busy) 1.09f else 1.025f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                if (listening || busy) 650 else 2200,
-                easing = FastOutSlowInEasing
-            ),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "eye-pulse"
-    )
-
-    val eyeColor by animateColorAsState(
-        targetValue = when {
-            busy -> NightPurple
-            listening -> NightCyan
-            else -> NightBlue
-        },
-        animationSpec = tween(700),
-        label = "eye-color"
+    val ringSize by animateDpAsState(
+        targetValue = if (chatOpen) 170.dp else 300.dp,
+        animationSpec = tween(400),
+        label = "ring-size"
     )
 
     MaterialTheme(
@@ -251,14 +226,17 @@ private fun NightHome() {
                 .fillMaxSize()
                 .background(NightBlack)
                 .systemBarsPadding()
-                .padding(horizontal = 18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .imePadding()
+                .padding(horizontal = 16.dp)
         ) {
-            AnimatedVisibility(controlsVisible) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
+            // ऊपर: Settings सिर्फ double tap के बाद दिखेगा
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                if (controlsVisible) {
                     IconButton(onClick = { showSettings = true }) {
                         Icon(
                             Icons.Default.Settings,
@@ -269,174 +247,169 @@ private fun NightHome() {
                 }
             }
 
-            Spacer(Modifier.weight(1f))
-
-            // Animated AI Eye
+            // बीच: सिर्फ circle
             Box(
                 modifier = Modifier
-                    .size(270.dp)
-                    .scale(pulse)
-                    .clickable {
-                        controlsVisible = !controlsVisible
-                    },
+                    .weight(1f)
+                    .fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .size(260.dp)
-                        .graphicsLayer { rotationZ = rotation }
-                        .border(3.dp, eyeColor, CircleShape)
-                        .padding(12.dp)
-                        .border(1.dp, NightCyan.copy(alpha = 0.7f), CircleShape)
-                )
-
-                Box(
-                    modifier = Modifier
-                        .size(210.dp)
-                        .graphicsLayer { rotationZ = innerRotation }
-                        .border(2.dp, NightPurple.copy(alpha = 0.8f), CircleShape)
-                )
-
-                Box(
-                    modifier = Modifier
-                        .size(160.dp)
-                        .background(
-                            Brush.radialGradient(
-                                listOf(
-                                    eyeColor.copy(alpha = 0.9f),
-                                    eyeColor.copy(alpha = 0.25f),
-                                    Color.Transparent
-                                )
-                            ),
-                            CircleShape
-                        )
-                        .border(2.dp, eyeColor, CircleShape),
-                    contentAlignment = Alignment.Center
+                        .size(ringSize)
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onTap = { toggleVoice() },
+                                onDoubleTap = {
+                                    controlsVisible = !controlsVisible
+                                    if (!controlsVisible) chatOpen = false
+                                }
+                            )
+                        }
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(86.dp)
-                            .background(
-                                Brush.radialGradient(
-                                    listOf(Color.White, eyeColor, Color(0xFF06131D))
-                                ),
-                                CircleShape
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val c = center
+                        val pulse = if (running) 1f + 0.015f * sin(phase * 2.2f) else 1f
+                        val radius = size.minDimension / 2f * 0.80f * pulse
+                        val col = if (running) ringColor(phase) else NightBlue
+
+                        // बाहर की glow
+                        for (i in 1..6) {
+                            drawCircle(
+                                color = col.copy(alpha = 0.06f),
+                                radius = radius,
+                                center = c,
+                                style = Stroke(width = (6 + i * 9).dp.toPx())
+                            )
+                        }
+
+                        // अंदर की हल्की धुंध
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color.Transparent, col.copy(alpha = 0.16f)),
+                                center = c,
+                                radius = radius
                             ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            "N",
-                            color = Color(0xFF031018),
-                            style = MaterialTheme.typography.displayMedium
+                            radius = radius,
+                            center = c
                         )
+
+                        // मुख्य ring (घूमती है)
+                        rotate(degrees = angle, pivot = c) {
+                            drawCircle(
+                                brush = Brush.sweepGradient(
+                                    colors = listOf(
+                                        col.copy(alpha = 0.05f),
+                                        col,
+                                        Color.White,
+                                        col,
+                                        col.copy(alpha = 0.05f)
+                                    ),
+                                    center = c
+                                ),
+                                radius = radius,
+                                center = c,
+                                style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
+                            )
+                        }
+
+                        // पतली अंदर वाली ring (उल्टी घूमती है)
+                        rotate(degrees = -angle * 0.6f, pivot = c) {
+                            drawCircle(
+                                brush = Brush.sweepGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        col.copy(alpha = 0.8f),
+                                        Color.Transparent
+                                    ),
+                                    center = c
+                                ),
+                                radius = radius * 0.92f,
+                                center = c,
+                                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                            )
+                        }
                     }
+                }
+
+                hint?.let {
+                    Text(
+                        it,
+                        color = Color.LightGray,
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
                 }
             }
 
-            Spacer(Modifier.height(28.dp))
-
-            Text(
-                statusText,
-                color = eyeColor,
-                style = MaterialTheme.typography.titleMedium,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(Modifier.height(8.dp))
-
-            Text(
-                if (controlsVisible) "Voice और Chat विकल्प खुले हैं"
-                else "शुरू करने के लिए AI Eye पर टैप करें",
-                color = Color.LightGray,
-                style = MaterialTheme.typography.bodySmall
-            )
-
+            // नीचे: Chat सिर्फ double tap के बाद
             AnimatedVisibility(controlsVisible) {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(onClick = { toggleVoice() }) {
-                            Icon(
-                                if (listening) Icons.Default.Stop else Icons.Default.Mic,
-                                contentDescription = null
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(if (listening) "Voice बंद" else "Voice शुरू")
-                        }
-
-                        OutlinedButton(onClick = { chatOpen = !chatOpen }) {
-                            Text(if (chatOpen) "Chat बंद" else "Chat खोलें")
-                        }
-                    }
-
-                    AnimatedVisibility(chatOpen) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                    if (chatOpen) {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 200.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            LazyColumn(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 220.dp),
-                                verticalArrangement = Arrangement.spacedBy(7.dp)
-                            ) {
-                                items(messages) { line ->
-                                    Surface(
-                                        color = if (line.role == "user")
-                                            Color(0xFF123344)
-                                        else Color(0xFF17212A),
-                                        shape = RoundedCornerShape(13.dp)
-                                    ) {
-                                        Text(
-                                            line.text,
-                                            color = Color.White,
-                                            modifier = Modifier.padding(11.dp)
-                                        )
-                                    }
+                            items(messages) { line ->
+                                Surface(
+                                    color = if (line.role == "user") Color(0xFF123344)
+                                    else Color(0xFF17212A),
+                                    shape = RoundedCornerShape(13.dp)
+                                ) {
+                                    Text(
+                                        line.text,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(11.dp)
+                                    )
                                 }
                             }
+                        }
 
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             OutlinedTextField(
                                 value = input,
                                 onValueChange = { input = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                placeholder = {
-                                    Text("NIGHT से बात करें...")
-                                },
+                                modifier = Modifier.weight(1f),
+                                placeholder = { Text("NIGHT से बात करें...") },
                                 maxLines = 3
                             )
-
-                            Button(
+                            IconButton(
                                 onClick = { sendMessage() },
-                                enabled = input.isNotBlank() && !busy,
-                                modifier = Modifier.fillMaxWidth()
+                                enabled = input.isNotBlank() && !busy
                             ) {
-                                Icon(Icons.Default.Send, contentDescription = null)
-                                Spacer(Modifier.width(7.dp))
-                                Text("Send")
-                            }
-
-                            if (busy) {
-                                LinearProgressIndicator(
-                                    modifier = Modifier.fillMaxWidth()
+                                Icon(
+                                    Icons.Default.Send,
+                                    contentDescription = "Send",
+                                    tint = NightCyan
                                 )
                             }
                         }
+
+                        if (busy) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = { chatOpen = !chatOpen },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (chatOpen) "Chat बंद" else "Chat खोलें")
                     }
                 }
             }
-
-            Spacer(Modifier.weight(1f))
-
-            Text(
-                "NIGHT AI",
-                color = Color(0xFF52616C),
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.padding(bottom = 12.dp)
-            )
         }
 
         if (showSettings) {
