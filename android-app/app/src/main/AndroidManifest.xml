@@ -1,4 +1,3 @@
-
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
@@ -61,13 +60,6 @@
 
         </activity>
 
-        <!-- Voice Chat Activity: No second Launcher icon -->
-        <activity
-            android:name=".VoiceChatActivity"
-            android:exported="true"
-            android:label="NIGHT Voice"
-            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
-
         <!-- Voice Service -->
         <service
             android:name=".NightVoiceService"
@@ -97,20 +89,6 @@
             android:enabled="true"
             android:exported="false" />
 
-        <!-- WhatsApp Notification Listener -->
-        <service
-            android:name=".WhatsAppNotifListener"
-            android:exported="true"
-            android:label="NIGHT WhatsApp"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-
-        </service>
-
     </application>
 
 </manifest>
-
