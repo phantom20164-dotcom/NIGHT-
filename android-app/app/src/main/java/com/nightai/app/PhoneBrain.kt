@@ -279,8 +279,6 @@ internal object PhoneBrain {
         if (has(q, "kya kar sakte", "क्या कर सकते", "what can you do", "madad", "मदद", "help")) {
             return "मैं ये कर सकता हूँ: ऐप खोलना, कॉल करना, अलार्म और टाइमर लगाना, टॉर्च, volume, बैटरी, समय-तारीख बताना। Phone Control चालू हो तो screen पढ़ना, क्लिक, scroll, लिखना, back, home और screenshot भी।"
         }
-
-        
         // NIGHT Offline Conversation Brain
         val brainReply = OfflineBrain.reply(raw)
 
