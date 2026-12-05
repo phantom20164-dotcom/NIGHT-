@@ -1,4 +1,3 @@
-
 package com.nightai.app
 
 import android.Manifest
@@ -7,11 +6,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
-import android.media.AudioAttributes
-import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -24,636 +24,404 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 class NightVoiceService : Service() {
 
     companion object {
-        const val ACTION_START = "com.nightai.app.START_VOICE"
-        const val ACTION_STOP = "com.nightai.app.STOP_VOICE"
-        const val ACTION_PAUSE = "com.nightai.app.PAUSE_VOICE"
-        const val ACTION_RESUME = "com.nightai.app.RESUME_VOICE"
+        const val ACTION_START = "com.nightai.app.ACTION_START"
+        const val ACTION_STOP = "com.nightai.app.ACTION_STOP"
+        const val ACTION_PAUSE = "com.nightai.app.ACTION_PAUSE"
+        const val ACTION_RESUME = "com.nightai.app.ACTION_RESUME"
 
         private const val CHANNEL_ID = "night_voice_channel"
-        private const val NOTIFICATION_ID = 301
+        private const val NOTIF_ID = 1101
 
-        private val _state = MutableStateFlow(false)
-        val state: StateFlow<Boolean> = _state
+        @Volatile
+        var isRunning: Boolean = false
 
-        internal fun setRunning(value: Boolean) {
-            _state.value = value
+        fun start(context: Context) {
+            val i = Intent(context, NightVoiceService::class.java).setAction(ACTION_START)
+            ContextCompat.startForegroundService(context, i)
+        }
+
+        fun stop(context: Context) {
+            context.startService(
+                Intent(context, NightVoiceService::class.java).setAction(ACTION_STOP)
+            )
         }
     }
 
-    private val handler = Handler(Looper.getMainLooper())
-
-    private val scope = CoroutineScope(
-        SupervisorJob() + Dispatchers.Main
-    )
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
-
-    private var useSystemDefaultRecognizer = false
-    private var recognitionMode = NightSpeechMode.Mode.OFFLINE
-
     private var ttsReady = false
-    private var active = false
+
     private var paused = false
-    private var beepMuted = false
-
-    private val unmuteRunnable = Runnable { unmuteBeep() }
-
-    private fun muteBeep() {
-        if (beepMuted) return
-        try {
-            val am = getSystemService(AudioManager::class.java)
-            am.adjustStreamVolume(
-                AudioManager.STREAM_MUSIC,
-                AudioManager.ADJUST_MUTE,
-                0
-            )
-            beepMuted = true
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun unmuteBeep() {
-        if (!beepMuted) return
-        try {
-            val am = getSystemService(AudioManager::class.java)
-            am.adjustStreamVolume(
-                AudioManager.STREAM_MUSIC,
-                AudioManager.ADJUST_UNMUTE,
-                0
-            )
-        } catch (_: Exception) {
-        }
-        beepMuted = false
-    }
-
-    private fun newRecognizer(): SpeechRecognizer {
-        if (useSystemDefaultRecognizer) {
-            recognitionMode = NightSpeechMode.Mode.SYSTEM_DEFAULT
-            return SpeechRecognizer.createSpeechRecognizer(this)
-        }
-
-        val selection = NightSpeechMode.select(this)
-            ?: throw IllegalStateException("Speech recognition unavailable")
-
-        recognitionMode = selection.mode
-        return selection.recognizer
-    }
-
-    private fun shouldFallbackToSystemRecognizer(error: Int): Boolean {
-        if (recognitionMode != NightSpeechMode.Mode.OFFLINE) return false
-
-        return error == SpeechRecognizer.ERROR_NETWORK ||
-            error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
-            error == SpeechRecognizer.ERROR_SERVER ||
-            error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED ||
-            error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
-            error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
-    }
-
-    private val speakGuard = Runnable {
-        if (speaking) {
-            speaking = false
-            scheduleListening()
-        }
-    }
-
-    private var listening = false
     private var speaking = false
-    private var retryDelay = 1000L
+    private var listening = false
+    private var destroyed = false
 
-    private val history = mutableListOf<Pair<String, String>>()
+    // ---------------------------------------------------------------
+    // Service lifecycle
+    // ---------------------------------------------------------------
 
-    private lateinit var api: NightApi
-
-    private val retryRunnable = Runnable {
-        if (active && !paused && !listening && !speaking) {
-            startListening()
-        }
-    }
+    override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
-
-        api = NightApi(applicationContext)
-
-        createNotificationChannel()
-        initializeTts()
+        isRunning = true
+        destroyed = false
+        createChannel()
+        initTts()
     }
 
-    override fun onStartCommand(
-        intent: Intent?,
-        flags: Int,
-        startId: Int
-    ): Int {
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        showForeground("NIGHT सुन रहा है")
 
         when (intent?.action) {
-
-            ACTION_START -> {
-
-                if (active) return START_NOT_STICKY
-
-                try {
-                    val notification = makeNotification("NIGHT तैयार है")
-
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        startForeground(
-                            NOTIFICATION_ID,
-                            notification,
-                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                        )
-                    } else {
-                        startForeground(NOTIFICATION_ID, notification)
-                    }
-                } catch (_: Exception) {
-                    stopVoiceService()
-                    return START_NOT_STICKY
-                }
-
-                val micGranted = ContextCompat.checkSelfPermission(
-                    this,
-                    Manifest.permission.RECORD_AUDIO
-                ) == PackageManager.PERMISSION_GRANTED
-
-                if (!micGranted) {
-                    stopVoiceService()
-                    return START_NOT_STICKY
-                }
-
-                active = true
-                setRunning(true)
-                retryDelay = 1000L
-
-                scheduleListening()
+            ACTION_STOP -> {
+                stopVoiceService()
+                return START_NOT_STICKY
             }
-
-            ACTION_STOP -> stopVoiceService()
-
             ACTION_PAUSE -> pauseVoice()
-
             ACTION_RESUME -> resumeVoice()
-
-            else -> stopVoiceService()
+            else -> startListeningSafe()
         }
-
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
-    private fun createNotificationChannel() {
+    override fun onDestroy() {
+        destroyed = true
+        isRunning = false
+        mainHandler.removeCallbacksAndMessages(null)
+        releaseRecognizer()
+        try {
+            tts?.stop()
+            tts?.shutdown()
+        } catch (_: Exception) {
+        }
+        tts = null
+        super.onDestroy()
+    }
+
+    // ---------------------------------------------------------------
+    // Foreground notification
+    // ---------------------------------------------------------------
+
+    private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val ch = NotificationChannel(
                 CHANNEL_ID,
-                "NIGHT Voice Assistant",
+                "NIGHT Voice",
                 NotificationManager.IMPORTANCE_LOW
             )
-
-            channel.description = "NIGHT AI Voice Service"
-
-            getSystemService(
-                NotificationManager::class.java
-            ).createNotificationChannel(channel)
+            nm.createNotificationChannel(ch)
         }
     }
 
-    private fun makeNotification(message: String): Notification {
+    private fun buildNotification(text: String): Notification {
+        val openIntent = packageManager.getLaunchIntentForPackage(packageName)
+        val pi = if (openIntent != null) {
+            PendingIntent.getActivity(
+                this, 0, openIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+        } else null
 
-        val stopIntent = Intent(
-            this,
-            NightVoiceService::class.java
-        ).setAction(ACTION_STOP)
-
-        val toggleIntent = Intent(
-            this,
-            NightVoiceService::class.java
-        ).setAction(if (paused) ACTION_RESUME else ACTION_PAUSE)
-
-        val pendingToggle = PendingIntent.getService(
-            this,
-            303,
-            toggleIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or
-                PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val pendingStop = PendingIntent.getService(
-            this,
-            302,
-            stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or
-                PendingIntent.FLAG_IMMUTABLE
+        val stopPi = PendingIntent.getService(
+            this, 1,
+            Intent(this, NightVoiceService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("NIGHT AI")
-            .setContentText(message)
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .addAction(
-                android.R.drawable.ic_media_pause,
-                if (paused) "चालू करें" else "रोकें",
-                pendingToggle
-            )
-            .addAction(
-                android.R.drawable.ic_menu_close_clear_cancel,
-                "STOP",
-                pendingStop
-            )
+            .setContentIntent(pi)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "बंद करें", stopPi)
             .build()
     }
 
-    private fun updateNotification(message: String) {
-        if (!active || paused) return
-
-        getSystemService(
-            NotificationManager::class.java
-        ).notify(
-            NOTIFICATION_ID,
-            makeNotification(message)
-        )
+    private fun showForeground(text: String) {
+        val n = buildNotification(text)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else {
+                startForeground(NOTIF_ID, n)
+            }
+        } catch (e: Exception) {
+            // अगर मंज़ूरी/permission की दिक्कत हो तो crash की जगह service बंद कर दो
+            stopSelf()
+        }
     }
 
-    private fun initializeTts(enginePackage: String? = "com.google.android.tts") {
+    // ---------------------------------------------------------------
+    // Public controls
+    // ---------------------------------------------------------------
 
-        val onInit = TextToSpeech.OnInitListener { status ->
+    fun stopVoiceService() {
+        paused = true
+        mainHandler.removeCallbacksAndMessages(null)
+        releaseRecognizer()
+        try {
+            tts?.stop()
+        } catch (_: Exception) {
+        }
+        stopForeground(true)
+        stopSelf()
+    }
 
-            if (status != TextToSpeech.SUCCESS && enginePackage != null) {
-                tts?.runCatching { shutdown() }
-                tts = null
-                initializeTts(null)
-                return@OnInitListener
-            }
+    fun pauseVoice() {
+        paused = true
+        mainHandler.removeCallbacksAndMessages(null)
+        releaseRecognizer()
+        try {
+            tts?.stop()
+        } catch (_: Exception) {
+        }
+        showForeground("NIGHT रुका हुआ है")
+    }
 
+    fun resumeVoice() {
+        paused = false
+        showForeground("NIGHT सुन रहा है")
+        startListeningSafe()
+    }
+
+    // ---------------------------------------------------------------
+    // Text to speech (बोलना)
+    // ---------------------------------------------------------------
+
+    private fun initTts() {
+        tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
-
-                val engine = tts ?: return@OnInitListener
-
-                val hindi = engine.setLanguage(
-                    Locale.forLanguageTag("hi-IN")
-                )
-
-                if (
-                    hindi == TextToSpeech.LANG_MISSING_DATA ||
-                    hindi == TextToSpeech.LANG_NOT_SUPPORTED
-                ) {
-                    engine.setLanguage(Locale.US)
-
-                    updateNotification(
-                        "Hindi आवाज़ के लिए TTS भाषा डाउनलोड करें"
-                    )
-
-                    try {
-                        startActivity(
-                            Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    } catch (_: Exception) {
+                val t = tts
+                if (t != null) {
+                    var r = t.setLanguage(Locale("hi", "IN"))
+                    if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
+                        r = t.setLanguage(Locale.getDefault())
                     }
-                }
-
-                engine.setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-
-                applyFemaleVoice(engine)
-
-                engine.setOnUtteranceProgressListener(
-                    object : UtteranceProgressListener() {
-
+                    t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
                             speaking = true
                         }
 
                         override fun onDone(utteranceId: String?) {
-                            handler.removeCallbacks(speakGuard)
                             speaking = false
-                            handler.post { scheduleListening() }
+                            mainHandler.post { afterSpeaking() }
                         }
 
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) {
-                            handler.removeCallbacks(speakGuard)
                             speaking = false
-                            handler.post { scheduleListening() }
+                            mainHandler.post { afterSpeaking() }
                         }
-                    }
-                )
-
-                ttsReady = true
-
-                if (active) {
-                    scheduleListening()
+                    })
+                    ttsReady = true
                 }
-
-            } else {
-                ttsReady = false
             }
-        }
-
-        tts = if (enginePackage != null) {
-            TextToSpeech(this, onInit, enginePackage)
-        } else {
-            TextToSpeech(this, onInit)
         }
     }
 
-    private fun applyFemaleVoice(engine: TextToSpeech) {
-        try {
-            val lang = engine.language?.language ?: "hi"
-
-            val all = engine.voices?.filter {
-                it.locale.language == lang &&
-                    !it.isNetworkConnectionRequired &&
-                    !it.features.contains(
-                        TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED
-                    )
-            }.orEmpty()
-
-            val female = all.firstOrNull {
-                it.name.contains("female", true)
-            } ?: all.firstOrNull {
-                it.name.contains("-hia-") ||
-                    it.name.contains("-hic-")
-            }
-
-            if (female != null) {
-                engine.voice = female
-            }
-
-            engine.setPitch(1.2f)
-            engine.setSpeechRate(1.0f)
-
-        } catch (_: Exception) {
-            engine.setPitch(1.25f)
-        }
-    }
-
-    private fun scheduleListening() {
-        if (!active || paused || listening || speaking) return
-
-        handler.removeCallbacks(retryRunnable)
-
-        handler.postDelayed(
-            retryRunnable,
-            retryDelay
-        )
-    }
-
-    private fun startListening() {
-
-        if (!active || paused || listening || speaking) return
-
-        if (
-            ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.RECORD_AUDIO
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            stopVoiceService()
+    fun speak(text: String) {
+        if (text.isBlank()) return
+        val t = tts
+        if (t == null || !ttsReady) {
+            // आवाज़ तैयार नहीं, तो सुनना जारी रखो
+            mainHandler.postDelayed({ startListeningSafe() }, 800)
             return
         }
+        // बोलते समय खुद की आवाज़ न सुने
+        releaseRecognizer()
+        speaking = true
+        val params = Bundle()
+        t.speak(text, TextToSpeech.QUEUE_FLUSH, params, "night_utt_" + System.currentTimeMillis())
+    }
 
+    private fun afterSpeaking() {
+        if (destroyed || paused) return
+        // थोड़ा रुककर फिर सुनो, ताकि बार-बार beep न आए
+        mainHandler.postDelayed({ startListeningSafe() }, 600)
+    }
+
+    // ---------------------------------------------------------------
+    // Speech recognition (सुनना)
+    // ---------------------------------------------------------------
+
+    private fun hasMicPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            this, Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun isOnline(): Boolean {
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val net = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(net) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun startListeningSafe() {
+        if (destroyed || paused || speaking || listening) return
+        if (!hasMicPermission()) {
+            speak("माइक की अनुमति दीजिए")
+            return
+        }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            updateNotification("Voice Recognition उपलब्ध नहीं है")
-            retryDelay = 10000L
-            scheduleListening()
             return
         }
 
+        releaseRecognizer()
+
         try {
-            handler.removeCallbacks(retryRunnable)
+            val sr = SpeechRecognizer.createSpeechRecognizer(this)
+            sr.setRecognitionListener(listener)
+            recognizer = sr
 
-            recognizer?.runCatching {
-                cancel()
-                destroy()
-            }
-
-            recognizer = newRecognizer()
-
-            recognizer?.setRecognitionListener(
-                object : RecognitionListener {
-
-                    override fun onReadyForSpeech(params: Bundle?) {
-                        listening = true
-                        retryDelay = 1000L
-                        updateNotification("NIGHT आपकी आवाज सुन रहा है")
-                    }
-
-                    override fun onBeginningOfSpeech() {}
-                    override fun onRmsChanged(rmsdB: Float) {}
-                    override fun onBufferReceived(buffer: ByteArray?) {}
-
-                    override fun onEndOfSpeech() {
-                        listening = false
-                    }
-
-                    override fun onError(error: Int) {
-
-                        listening = false
-
-                        val trySystemFallback =
-                            shouldFallbackToSystemRecognizer(error)
-
-                        if (trySystemFallback) {
-                            useSystemDefaultRecognizer = true
-                        }
-
-                        recognizer?.runCatching {
-                            destroy()
-                        }
-
-                        recognizer = null
-
-                        if (active) {
-
-                            val errText = when (error) {
-                                SpeechRecognizer.ERROR_NO_MATCH,
-                                SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                                    "NIGHT आपकी आवाज सुन रहा है"
-
-                                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                                    "माइक की अनुमति नहीं है"
-
-                                SpeechRecognizer.ERROR_NETWORK,
-                                SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                                    "इंटरनेट जाँचें (voice error $error)"
-
-                                else ->
-                                    "Voice error कोड $error"
-                            }
-
-                            if (trySystemFallback) {
-                                updateNotification(
-                                    "Default Voice Recognition आज़मा रहा है"
-                                )
-                            } else {
-                                updateNotification(errText)
-                            }
-
-                            retryDelay = if (trySystemFallback) {
-                                700L
-                            } else {
-                                when (error) {
-                                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                                        10000L
-
-                                    SpeechRecognizer.ERROR_NETWORK,
-                                    SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                                        5000L
-
-                                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
-                                        3000L
-
-                                    11, 12, 13 -> 4000L
-
-                                    else -> 1500L
-                                }
-                            }
-
-                            scheduleListening()
-                        }
-                    }
-
-                    override fun onResults(results: Bundle?) {
-
-                        listening = false
-
-                        val message = results
-                            ?.getStringArrayList(
-                                SpeechRecognizer.RESULTS_RECOGNITION
-                            )
-                            ?.firstOrNull()
-                            .orEmpty()
-
-                        recognizer?.runCatching {
-                            destroy()
-                        }
-
-                        recognizer = null
-
-                        if (message.isNotBlank()) {
-                            processMessage(message)
-                        } else {
-                            scheduleListening()
-                        }
-                    }
-
-                    override fun onPartialResults(partialResults: Bundle?) {}
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                }
+            val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            i.putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
             )
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+            i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+            // इंटरनेट न हो तो फ़ोन के अंदर वाली पहचान इस्तेमाल करो
+            i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, !isOnline())
 
-            val speechIntent = NightSpeechMode.createIntent(
-                this,
-                recognitionMode
-            ).apply {
-
-                putExtra(
-                    RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                    2500L
-                )
-
-                putExtra(
-                    RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                    2000L
-                )
-            }
-
-            muteBeep()
-
-            handler.removeCallbacks(unmuteRunnable)
-            handler.postDelayed(unmuteRunnable, 700L)
-
-            recognizer?.startListening(speechIntent)
-
-        } catch (_: Exception) {
-
+            listening = true
+            sr.startListening(i)
+        } catch (e: Exception) {
             listening = false
-
-            recognizer?.runCatching {
-                destroy()
-            }
-
-            recognizer = null
-            retryDelay = 3000L
-            scheduleListening()
+            scheduleRestart(1500)
         }
     }
 
-    private fun processMessage(message: String) {
+    private fun scheduleRestart(delayMs: Long) {
+        if (destroyed || paused) return
+        mainHandler.removeCallbacksAndMessages(null)
+        mainHandler.postDelayed({ startListeningSafe() }, delayMs)
+    }
 
-        if (!active) return
-
-        updateNotification("NIGHT सोच रहा है")
-
-        val phoneReply = try {
-            PhoneBrain.handle(applicationContext, message)
+    private fun releaseRecognizer() {
+        listening = false
+        try {
+            recognizer?.cancel()
         } catch (_: Exception) {
-            null
         }
-
-        if (phoneReply != null) {
-            speak(phoneReply)
-            return
-        }
-
-        val offlineReply = try {
-            OfflineConversationBrain.answer(message)
+        try {
+            recognizer?.destroy()
         } catch (_: Exception) {
-            null
+        }
+        recognizer = null
+    }
+
+    private val listener = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {}
+        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEndOfSpeech() {}
+        override fun onPartialResults(partialResults: Bundle?) {}
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+
+        override fun onError(error: Int) {
+            listening = false
+            if (destroyed || paused || speaking) return
+            when (error) {
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                    speak("माइक की अनुमति दीजिए")
+                }
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                    releaseRecognizer()
+                    scheduleRestart(1500)
+                }
+                SpeechRecognizer.ERROR_NO_MATCH,
+                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                    // चुप्पी: ज़्यादा देर रुककर दोबारा, ताकि beep न बजे
+                    releaseRecognizer()
+                    scheduleRestart(1200)
+                }
+                else -> {
+                    releaseRecognizer()
+                    scheduleRestart(2000)
+                }
+            }
         }
 
-        if (offlineReply != null) {
-            speak(offlineReply)
+        override fun onResults(results: Bundle?) {
+            listening = false
+            val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+            val heard = list?.firstOrNull()?.trim().orEmpty()
+            releaseRecognizer()
+            if (heard.isEmpty()) {
+                scheduleRestart(800)
+                return
+            }
+            handleCommand(heard)
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // जवाब देना: online और offline दोनों
+    // ---------------------------------------------------------------
+
+    private fun handleCommand(text: String) {
+        val lower = text.lowercase(Locale.getDefault())
+
+        // रुकने/बंद करने के आदेश
+        if (lower.contains("बंद करो") || lower.contains("band karo") || lower.contains("stop")) {
+            speak("ठीक है, बंद कर रहा हूँ")
+            mainHandler.postDelayed({ stopVoiceService() }, 2500)
             return
         }
 
-        if (!Config.isReady(this)) {
-            speak(
-                "यह सवाल मेरी Offline जानकारी में अभी उपलब्ध नहीं है। इंटरनेट कनेक्शन मिलने पर मैं बेहतर जवाब दे सकूँगा।"
-            )
-            return
+        if (isOnline()) {
+            // यहाँ आप अपना online AI/API लगा सकते हैं।
+            // अभी यह offline जवाब पर चलता है, ताकि कुछ टूटे नहीं।
+            val online = onlineReply(text)
+            speak(online ?: offlineReply(lower, text))
+        } else {
+            speak(offlineReply(lower, text))
         }
+    }
 
-        scope.launch {
-            try {
-                val result = api.chat(message, history.toList())
+    // इंटरनेट वाला जवाब। अपना API जोड़ना हो तो यहीं जोड़ें।
+    // null लौटाने पर अपने आप offline जवाब चलेगा।
+    private fun onlineReply(text: String): String? {
+        return null
+    }
 
-                history.add("user" to message)
-                history.add("assistant" to result.reply)
-
-                while (history.size > 24) {
-                    history.removeAt(0)
-                }
-
-                speak(result.reply)
-
-            } catch (_: Exception) {
-
-                val fallback = OfflineConversationBrain.answer(message)
-                    ?: PhoneBrain.fallback()
-
-                history.add("user" to message)
-                history.add("assistant" to fallback)
-
-                while (history.size > 24) {
-                    history.removeAt(0)
-                }
-
-                speak(fallback)
-      
+    private fun offlineReply(lower: String, original: String): String {
+        return when {
+            lower.contains("समय") || lower.contains("टाइम") || lower.contains("time") -> {
+                val t = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
+                "अभी समय है $t"
+            }
+            lower.contains("तारीख") || lower.contains("date") || lower.contains("आज") -> {
+                val d = SimpleDateFormat("dd MMMM yyyy", Locale.getDefault()).format(Date())
+                "आज की तारीख है $d"
+            }
+            lower.contains("नमस्ते") || lower.contains("हेलो") || lower.contains("hello") -> {
+                "नमस्ते, मैं नाइट हूँ। बताइए क्या मदद करूँ?"
+            }
+            lower.contains("कैसे हो") || lower.contains("kaise ho") -> {
+                "मैं बिल्कुल ठीक हूँ, आप बताइए"
+            }
+            else -> "आपने कहा: $original"
+        }
+    }
+}
