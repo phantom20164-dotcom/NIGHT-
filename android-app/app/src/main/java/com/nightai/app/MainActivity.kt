@@ -1,434 +1,191 @@
 package com.nightai.app
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Send
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlin.math.sin
+import androidx.compose.ui.unit.sp
 
 class MainActivity : ComponentActivity() {
+
+    private var active by mutableStateOf(false)
+    private val lines = mutableStateListOf<String>()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-        )
-        setContent { NightHome() }
-    }
-}
-
-private data class ChatLine(val role: String, val text: String)
-
-private val NightBlack = Color(0xFF000000)
-private val NightBlue = Color(0xFF1E90FF)
-private val NightCyan = Color(0xFF62E8FF)
-private val NightPurple = Color(0xFF9B70FF)
-
-private fun ringColor(phase: Float): Color {
-    val t = (sin(phase * 0.7f) + 1f) / 2f
-    val u = (sin(phase * 0.4f + 1.5f) + 1f) / 2f * 0.55f
-    return lerp(lerp(NightBlue, NightCyan, t), NightPurple, u)
-}
-
-@Composable
-private fun NightHome() {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val api = remember { NightApi(context) }
-
-    val messages = remember { mutableStateListOf<ChatLine>() }
-    val listState = rememberLazyListState()
-
-    var input by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var chatOpen by remember { mutableStateOf(false) }
-    var controlsVisible by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(false) }
-    var hint by remember { mutableStateOf<String?>(null) }
-
-    val running by NightVoiceService.state.collectAsState()
-
-    var angle by remember { mutableFloatStateOf(0f) }
-    var phase by remember { mutableFloatStateOf(0f) }
-    val speed by rememberUpdatedState(if (busy) 220f else 70f)
-
-    // circle तभी घूमेगा और रंग बदलेगा जब voice चालू हो
-    LaunchedEffect(running) {
-        if (running) {
-            var last = withFrameNanos { it }
-            while (true) {
-                val now = withFrameNanos { it }
-                val dt = (now - last) / 1_000_000_000f
-                last = now
-                angle = (angle + dt * speed) % 360f
-                phase += dt
-            }
+        NightBus.onLine = { line ->
+            lines.add(line)
+            while (lines.size > 40) lines.removeAt(0)
         }
+        setContent { NightScreen() }
     }
 
-    LaunchedEffect(hint) {
-        if (hint != null) {
-            delay(3500)
-            hint = null
-        }
+    override fun onResume() {
+        super.onResume()
+        active = NightVoiceService.isRunning
     }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    override fun onDestroy() {
+        NightBus.onLine = null
+        super.onDestroy()
     }
 
-    fun startVoice() {
-        try {
-            val i = Intent(context, NightVoiceService::class.java).apply {
-                action = NightVoiceService.ACTION_START
-            }
-            ContextCompat.startForegroundService(context, i)
-        } catch (_: Exception) {
-            hint = "Voice शुरू नहीं हो पाया"
-        }
-    }
+    private fun hasMic(): Boolean =
+        checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { _ ->
-        if (ContextCompat.checkSelfPermission(
-                context, Manifest.permission.RECORD_AUDIO
-            ) == PackageManager.PERMISSION_GRANTED
+    @Composable
+    private fun NightScreen() {
+        var menuOpen by remember { mutableStateOf(false) }
+
+        val permLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestMultiplePermissions()
         ) {
-            startVoice()
-        } else {
-            hint = "Voice के लिए Microphone permission जरूरी है"
-        }
-    }
-
-    fun toggleVoice() {
-        if (running) {
-            context.stopService(Intent(context, NightVoiceService::class.java))
-        } else if (
-            ContextCompat.checkSelfPermission(
-                context, Manifest.permission.RECORD_AUDIO
-            ) == PackageManager.PERMISSION_GRANTED
-        ) {
-            startVoice()
-        } else {
-            val perms = buildList {
-                add(Manifest.permission.RECORD_AUDIO)
-                add(Manifest.permission.READ_CONTACTS)
-                add(Manifest.permission.CALL_PHONE)
-                if (Build.VERSION.SDK_INT >= 33) {
-                    add(Manifest.permission.POST_NOTIFICATIONS)
-                }
-            }.toTypedArray()
-            permissionLauncher.launch(perms)
-        }
-    }
-
-    fun sendMessage() {
-        val message = input.trim()
-        if (message.isBlank() || busy) return
-
-        messages.add(ChatLine("user", message))
-        input = ""
-
-        // ऑफलाइन: फोन कंट्रोल और बातचीत
-        val offline = try {
-            PhoneBrain.handle(context, message)
-        } catch (_: Exception) {
-            null
-        }
-
-        if (offline != null) {
-            messages.add(ChatLine("assistant", offline))
-            return
-        }
-
-        // बड़े सवाल: server तभी, जब सेट हो
-        if (!Config.isReady(context)) {
-            messages.add(ChatLine("assistant", PhoneBrain.fallback()))
-            return
-        }
-
-        busy = true
-        scope.launch {
-            try {
-                val history = messages.dropLast(1).map { it.role to it.text }
-                val result = api.chat(message, history)
-                messages.add(ChatLine("assistant", result.reply))
-                result.actions.forEach { action ->
-                    messages.add(
-                        ChatLine("assistant", "इस काम के लिए पुष्टि आवश्यक है: ${action.name}")
-                    )
-                }
-            } catch (_: Exception) {
-                messages.add(
-                    ChatLine("assistant", "अभी सर्वर से जवाब नहीं मिल पाया। थोड़ी देर बाद कोशिश करें।")
-                )
-            } finally {
-                busy = false
+            if (hasMic()) {
+                NightVoiceService.start(this@MainActivity)
+                active = true
             }
         }
-    }
 
-    val ringSize by animateDpAsState(
-        targetValue = if (chatOpen) 170.dp else 300.dp,
-        animationSpec = tween(400),
-        label = "ring-size"
-    )
+        fun toggle() {
+            if (active) {
+                NightVoiceService.stop(this@MainActivity)
+                active = false
+            } else if (hasMic()) {
+                NightVoiceService.start(this@MainActivity)
+                active = true
+            } else {
+                val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
+                if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
+                permLauncher.launch(perms.toTypedArray())
+            }
+        }
 
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = NightCyan,
-            background = NightBlack,
-            surface = Color(0xFF101820)
+        val infinite = rememberInfiniteTransition(label = "night")
+        val angle by infinite.animateFloat(
+            initialValue = 0f, targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Restart),
+            label = "angle"
         )
-    ) {
-        Column(
+        val hue by infinite.animateFloat(
+            initialValue = 170f, targetValue = 290f,
+            animationSpec = infiniteRepeatable(tween(6000, easing = LinearEasing), RepeatMode.Reverse),
+            label = "hue"
+        )
+
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(NightBlack)
-                .systemBarsPadding()
-                .imePadding()
-                .padding(horizontal = 16.dp)
+                .background(Color(0xFF05070F))
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { if (!menuOpen) toggle() },
+                        onDoubleTap = { menuOpen = !menuOpen }
+                    )
+                },
+            contentAlignment = Alignment.Center
         ) {
-            // ऊपर: Settings सिर्फ double tap के बाद दिखेगा
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-                contentAlignment = Alignment.CenterEnd
-            ) {
-                if (controlsVisible) {
-                    IconButton(onClick = { showSettings = true }) {
-                        Icon(
-                            Icons.Default.Settings,
-                            contentDescription = "Settings",
-                            tint = NightCyan
-                        )
-                    }
-                }
-            }
+            val main = if (active) Color.hsv(hue, 0.85f, 1f) else Color(0xFF3A4A66)
+            val second = if (active) Color.hsv((hue + 60f) % 360f, 0.8f, 1f) else Color(0xFF2A3550)
 
-            // बीच: सिर्फ circle
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(ringSize)
-                        .pointerInput(Unit) {
-                            detectTapGestures(
-                                onTap = { toggleVoice() },
-                                onDoubleTap = {
-                                    controlsVisible = !controlsVisible
-                                    if (!controlsVisible) chatOpen = false
-                                }
-                            )
-                        }
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val c = center
-                        val pulse = if (running) 1f + 0.015f * sin(phase * 2.2f) else 1f
-                        val radius = size.minDimension / 2f * 0.80f * pulse
-                        val col = if (running) ringColor(phase) else NightBlue
-
-                        // बाहर की glow
-                        for (i in 1..6) {
-                            drawCircle(
-                                color = col.copy(alpha = 0.06f),
-                                radius = radius,
-                                center = c,
-                                style = Stroke(width = (6 + i * 9).dp.toPx())
-                            )
-                        }
-
-                        // अंदर की हल्की धुंध
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(Color.Transparent, col.copy(alpha = 0.16f)),
-                                center = c,
-                                radius = radius
-                            ),
-                            radius = radius,
-                            center = c
-                        )
-
-                        // मुख्य ring (घूमती है)
-                        rotate(degrees = angle, pivot = c) {
-                            drawCircle(
-                                brush = Brush.sweepGradient(
-                                    colors = listOf(
-                                        col.copy(alpha = 0.05f),
-                                        col,
-                                        Color.White,
-                                        col,
-                                        col.copy(alpha = 0.05f)
-                                    ),
-                                    center = c
-                                ),
-                                radius = radius,
-                                center = c,
-                                style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
-                            )
-                        }
-
-                        // पतली अंदर वाली ring (उल्टी घूमती है)
-                        rotate(degrees = -angle * 0.6f, pivot = c) {
-                            drawCircle(
-                                brush = Brush.sweepGradient(
-                                    colors = listOf(
-                                        Color.Transparent,
-                                        col.copy(alpha = 0.8f),
-                                        Color.Transparent
-                                    ),
-                                    center = c
-                                ),
-                                radius = radius * 0.92f,
-                                center = c,
-                                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
-                            )
-                        }
-                    }
-                }
-
-                hint?.let {
-                    Text(
-                        it,
-                        color = Color.LightGray,
-                        style = MaterialTheme.typography.bodySmall,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.align(Alignment.BottomCenter)
+            Canvas(Modifier.size(300.dp)) {
+                val r = size.minDimension / 2f
+                rotate(angle) {
+                    drawCircle(
+                        main, radius = r * 0.95f,
+                        style = Stroke(6f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(60f, 24f)))
                     )
                 }
+                rotate(-angle * 1.6f) {
+                    drawCircle(
+                        second, radius = r * 0.75f,
+                        style = Stroke(4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(140f, 70f)))
+                    )
+                }
+                rotate(angle * 2.2f) {
+                    drawCircle(
+                        main.copy(alpha = 0.8f), radius = r * 0.55f,
+                        style = Stroke(3f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 18f)))
+                    )
+                }
+                drawCircle(main.copy(alpha = 0.22f), radius = r * 0.30f)
+                drawCircle(main, radius = r * 0.10f)
             }
 
-            // नीचे: Phone Control और Chat सिर्फ double tap के बाद
-            AnimatedVisibility(controlsVisible) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                lines.takeLast(4).forEach {
+                    BasicText(it, style = TextStyle(color = Color(0xFFB7C4E0), fontSize = 14.sp))
+                }
+            }
+
+            if (menuOpen) {
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .align(Alignment.Center)
+                        .background(Color(0xEE0B1020))
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
-                    if (chatOpen) {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 200.dp),
-                            verticalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            items(messages) { line ->
-                                Surface(
-                                    color = if (line.role == "user") Color(0xFF123344)
-                                    else Color(0xFF17212A),
-                                    shape = RoundedCornerShape(13.dp)
-                                ) {
-                                    Text(
-                                        line.text,
-                                        color = Color.White,
-                                        modifier = Modifier.padding(11.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedTextField(
-                                value = input,
-                                onValueChange = { input = it },
-                                modifier = Modifier.weight(1f),
-                                placeholder = { Text("NIGHT से बात करें...") },
-                                maxLines = 3
-                            )
-                            IconButton(
-                                onClick = { sendMessage() },
-                                enabled = input.isNotBlank() && !busy
-                            ) {
-                                Icon(
-                                    Icons.Default.Send,
-                                    contentDescription = "Send",
-                                    tint = NightCyan
-                                )
-                            }
-                        }
-
-                        if (busy) {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        }
+                    MenuItem(if (active) "सुनना बंद करो" else "सुनना शुरू करो") {
+                        toggle(); menuOpen = false
                     }
-
-                    OutlinedButton(
-                        onClick = {
-                            context.startActivity(
-                                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            if (NightAccessibilityService.isEnabled()) "Phone Control चालू है ✓"
-                            else "Phone Control चालू करें"
-                        )
+                    MenuItem("बातचीत साफ़ करो") {
+                        lines.clear(); menuOpen = false
                     }
-
-                    OutlinedButton(
-                        onClick = { chatOpen = !chatOpen },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(if (chatOpen) "Chat बंद" else "Chat खोलें")
-                    }
+                    MenuItem("मेनू बंद करो") { menuOpen = false }
                 }
             }
         }
+    }
 
-        if (showSettings) {
-            SettingsDialog(context) { showSettings = false }
-        }
+    @Composable
+    private fun MenuItem(label: String, onClick: () -> Unit) {
+        BasicText(
+            label,
+            modifier = Modifier.clickable { onClick() },
+            style = TextStyle(color = Color(0xFF00E5FF), fontSize = 18.sp)
+        )
     }
 }
