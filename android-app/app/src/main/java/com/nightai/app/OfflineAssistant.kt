@@ -1,4 +1,3 @@
-
 package com.nightai.app
 
 import android.content.Context
@@ -44,10 +43,16 @@ class OfflineAssistant(context: Context) {
             q.startsWith("याद रखना") ||
             q.startsWith("remember") -> {
 
-                val content = input.substringAfter(
-                    Regex("याद रखो|याद रखना|remember"),
+                val match = Regex(
+                    "याद रखो|याद रखना|remember",
+                    RegexOption.IGNORE_CASE
+                ).find(input)
+
+                val content = if (match != null) {
+                    input.substring(match.range.last + 1).trim()
+                } else {
                     ""
-                ).trim()
+                }
 
                 if (content.isBlank()) {
                     "बताइए, मुझे क्या याद रखना है?"
