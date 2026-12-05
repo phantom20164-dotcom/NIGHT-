@@ -1,3 +1,4 @@
+
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
@@ -14,27 +15,30 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <queries>
-    <package android:name="com.google.android.youtube"/>
-    <package android:name="com.whatsapp"/>
-    <package android:name="com.android.chrome"/>
-    <package android:name="com.google.android.googlequicksearchbox"/>
-    <package android:name="com.google.android.tts"/>
-    <intent>
-        <action android:name="android.speech.RecognitionService"/>
-    </intent>
-    <intent>
-        <action android:name="android.intent.action.TTS_SERVICE"/>
-    </intent>
-    <intent>
-        <action android:name="android.intent.action.MAIN"/>
-        <category android:name="android.intent.category.LAUNCHER"/>
-    </intent>
-    <intent>
-        <action android:name="android.intent.action.VIEW"/>
-        <data android:scheme="https"/>
-    </intent>
-</queries>
+        <package android:name="com.google.android.youtube" />
+        <package android:name="com.whatsapp" />
+        <package android:name="com.android.chrome" />
+        <package android:name="com.google.android.googlequicksearchbox" />
+        <package android:name="com.google.android.tts" />
 
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="false"
@@ -44,51 +48,69 @@
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:usesCleartextTraffic="false">
 
+        <!-- Main App: Only Launcher -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">
+
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+
         </activity>
 
+        <!-- Voice Chat Activity: No second Launcher icon -->
+        <activity
+            android:name=".VoiceChatActivity"
+            android:exported="true"
+            android:label="NIGHT Voice"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+
+        <!-- Voice Service -->
         <service
             android:name=".NightVoiceService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <!-- Accessibility Service -->
         <service
             android:name=".NightAccessibilityService"
             android:exported="true"
             android:label="@string/app_name"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
             </intent-filter>
+
             <meta-data
                 android:name="android.accessibilityservice"
                 android:resource="@xml/night_accessibility_config" />
+
         </service>
-<activity
-    android:name=".VoiceChatActivity"
-    android:exported="true"
-    android:label="NIGHT Voice"
-    android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
-    <intent-filter>
-        <action android:name="android.intent.action.MAIN"/>
-        <category android:name="android.intent.category.LAUNCHER"/>
-    </intent-filter>
-</activity>
+
+        <!-- Reminder Receiver -->
+        <receiver
+            android:name=".NightReminderReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
+        <!-- WhatsApp Notification Listener -->
         <service
-    android:name=".WhatsAppNotifListener"
-    android:exported="true"
-    android:label="NIGHT WhatsApp"
-    android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-    <intent-filter>
-        <action android:name="android.service.notification.NotificationListenerService"/>
-    </intent-filter>
-</service>
+            android:name=".WhatsAppNotifListener"
+            android:exported="true"
+            android:label="NIGHT WhatsApp"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+
+        </service>
+
     </application>
+
 </manifest>
+
