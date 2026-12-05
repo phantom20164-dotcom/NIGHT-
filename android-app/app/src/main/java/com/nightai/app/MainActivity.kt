@@ -38,6 +38,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -62,11 +65,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardOptions
 
 class MainActivity : ComponentActivity() {
 
     private var active by mutableStateOf(false)
-    private var screen by mutableStateOf(0) // 0 home, 1 baatcheet, 2 data, 3 setting
+    private var screen by mutableStateOf(0)
     private var chatTick by mutableStateOf(0)
     private var dataMsg by mutableStateOf("")
     private var settingsMsg by mutableStateOf("")
@@ -76,9 +81,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         NightData.init(this)
         NightBus.onLine = { chatTick++ }
-        setContent { Root() }
+
+        setContent {
+            Root()
+        }
     }
 
     override fun onResume() {
@@ -92,9 +101,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun hasMic(): Boolean =
-        checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
 
-    // ---------------- data download / upload ----------------
+    // DATA EXPORT
 
     private fun startExport() {
         val i = Intent(Intent.ACTION_CREATE_DOCUMENT)
@@ -104,6 +114,8 @@ class MainActivity : ComponentActivity() {
         startActivityForResult(i, reqExport)
     }
 
+    // DATA IMPORT
+
     private fun startImport() {
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
         i.addCategory(Intent.CATEGORY_OPENABLE)
@@ -112,25 +124,48 @@ class MainActivity : ComponentActivity() {
     }
 
     @Suppress("DEPRECATION")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    override fun onActivityResult(
+        requestCode: Int,
+        resultCode: Int,
+        data: Intent?
+    ) {
         super.onActivityResult(requestCode, resultCode, data)
+
         val uri = data?.data
+
         if (resultCode != RESULT_OK || uri == null) return
+
         try {
             if (requestCode == reqExport) {
-                contentResolver.openOutputStream(uri)?.use { it.write(NightData.exportJson().toByteArray()) }
+
+                contentResolver.openOutputStream(uri)?.use {
+                    it.write(NightData.exportJson().toByteArray())
+                }
+
                 dataMsg = "डेटा फाइल में सेव हो गया।"
+
             } else if (requestCode == reqImport) {
-                val text = contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
-                dataMsg = if (NightData.importJson(text)) "डेटा लोड हो गया।" else "यह फाइल सही नहीं है।"
+
+                val text = contentResolver.openInputStream(uri)
+                    ?.use {
+                        it.readBytes().toString(Charsets.UTF_8)
+                    } ?: ""
+
+                dataMsg = if (NightData.importJson(text)) {
+                    "डेटा लोड हो गया।"
+                } else {
+                    "यह फाइल सही नहीं है।"
+                }
+
                 chatTick++
             }
+
         } catch (e: Exception) {
             dataMsg = "कुछ गड़बड़ हुई, दोबारा कोशिश करो।"
         }
     }
 
-    // ---------------- screens ----------------
+    // MAIN SCREENS
 
     @Composable
     private fun Root() {
@@ -142,58 +177,93 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // HOME SCREEN
+
     @Composable
     private fun HomeScreen() {
-        var menuOpen by remember { mutableStateOf(false) }
 
-        val permLauncher = rememberLauncherForActivityResult(
-            ActivityResultContracts.RequestMultiplePermissions()
-        ) {
-            if (hasMic()) {
-                NightVoiceService.start(this@MainActivity)
-                active = true
-            }
+        var menuOpen by remember {
+            mutableStateOf(false)
         }
 
+        val permLauncher =
+            rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestMultiplePermissions()
+            ) {
+                if (hasMic()) {
+                    NightVoiceService.start(this@MainActivity)
+                    active = true
+                }
+            }
+
         fun beginListening() {
+
             if (active) return
+
             if (hasMic()) {
+
                 NightVoiceService.start(this@MainActivity)
                 active = true
+
             } else {
+
                 val perms = mutableListOf(
                     Manifest.permission.RECORD_AUDIO,
                     Manifest.permission.READ_CONTACTS,
                     Manifest.permission.CALL_PHONE
                 )
-                if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
+
+                if (Build.VERSION.SDK_INT >= 33) {
+                    perms.add(
+                        Manifest.permission.POST_NOTIFICATIONS
+                    )
+                }
+
                 permLauncher.launch(perms.toTypedArray())
             }
         }
 
         BackHandler {
+
             if (menuOpen) {
+
                 menuOpen = false
+
             } else {
+
                 if (active) {
                     NightVoiceService.stop(this@MainActivity)
                     active = false
                 }
+
                 finish()
             }
         }
 
-        val infinite = rememberInfiniteTransition(label = "night")
+        val infinite = rememberInfiniteTransition(
+            label = "night"
+        )
+
         val angle by infinite.animateFloat(
-            initialValue = 0f, targetValue = 360f,
-            animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Restart),
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                tween(9000, easing = LinearEasing),
+                RepeatMode.Restart
+            ),
             label = "angle"
         )
+
         val hue by infinite.animateFloat(
-            initialValue = 170f, targetValue = 290f,
-            animationSpec = infiniteRepeatable(tween(6000, easing = LinearEasing), RepeatMode.Reverse),
+            initialValue = 170f,
+            targetValue = 290f,
+            animationSpec = infiniteRepeatable(
+                tween(6000, easing = LinearEasing),
+                RepeatMode.Reverse
+            ),
             label = "hue"
         )
+
         val spin = if (active) angle else 0f
 
         Box(
@@ -202,54 +272,137 @@ class MainActivity : ComponentActivity() {
                 .background(Color(0xFF05070F))
                 .pointerInput(Unit) {
                     detectTapGestures(
+
                         onTap = {
-                            if (menuOpen) menuOpen = false else beginListening()
+                            if (menuOpen) {
+                                menuOpen = false
+                            } else {
+                                beginListening()
+                            }
                         },
-                        onDoubleTap = { menuOpen = !menuOpen }
+
+                        onDoubleTap = {
+                            menuOpen = !menuOpen
+                        }
                     )
                 },
             contentAlignment = Alignment.Center
         ) {
-            val main = if (active) Color.hsv(hue, 0.85f, 1f) else Color(0xFF3A4A66)
-            val second = if (active) Color.hsv((hue + 60f) % 360f, 0.8f, 1f) else Color(0xFF2A3550)
 
-            Canvas(Modifier.size(300.dp)) {
-                val r = size.minDimension / 2f
-                rotate(spin) {
-                    drawCircle(
-                        main, radius = r * 0.95f,
-                        style = Stroke(6f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(60f, 24f)))
-                    )
-                }
-                rotate(-spin * 1.6f) {
-                    drawCircle(
-                        second, radius = r * 0.75f,
-                        style = Stroke(4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(140f, 70f)))
-                    )
-                }
-                rotate(spin * 2.2f) {
-                    drawCircle(
-                        main.copy(alpha = 0.8f), radius = r * 0.55f,
-                        style = Stroke(3f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 18f)))
-                    )
-                }
-                drawCircle(main.copy(alpha = 0.22f), radius = r * 0.30f)
-                drawCircle(main, radius = r * 0.10f)
+            val main = if (active) {
+                Color.hsv(hue, 0.85f, 1f)
+            } else {
+                Color(0xFF3A4A66)
             }
 
+            val second = if (active) {
+                Color.hsv((hue + 60f) % 360f, 0.8f, 1f)
+            } else {
+                Color(0xFF2A3550)
+            }
+
+            Canvas(Modifier.size(300.dp)) {
+
+                val r = size.minDimension / 2f
+
+                rotate(spin) {
+                    drawCircle(
+                        main,
+                        radius = r * 0.95f,
+                        style = Stroke(
+                            6f,
+                            pathEffect = PathEffect.dashPathEffect(
+                                floatArrayOf(60f, 24f)
+                            )
+                        )
+                    )
+                }
+
+                rotate(-spin * 1.6f) {
+                    drawCircle(
+                        second,
+                        radius = r * 0.75f,
+                        style = Stroke(
+                            4f,
+                            pathEffect = PathEffect.dashPathEffect(
+                                floatArrayOf(140f, 70f)
+                            )
+                        )
+                    )
+                }
+
+                rotate(spin * 2.2f) {
+                    drawCircle(
+                        main.copy(alpha = 0.8f),
+                        radius = r * 0.55f,
+                        style = Stroke(
+                            3f,
+                            pathEffect = PathEffect.dashPathEffect(
+                                floatArrayOf(18f, 18f)
+                            )
+                        )
+                    )
+                }
+
+                drawCircle(
+                    main.copy(alpha = 0.22f),
+                    radius = r * 0.30f
+                )
+
+                drawCircle(
+                    main,
+                    radius = r * 0.10f
+                )
+            }
+
+            // DOUBLE TAP OPTIONS
+
             if (menuOpen) {
+
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 110.dp),
-                    horizontalArrangement = Arrangement.spacedBy(20.dp)
+
+                    horizontalArrangement =
+                        Arrangement.spacedBy(20.dp)
                 ) {
-                    IconBtn(0) { screen = 1; menuOpen = false }
-                    IconBtn(1) { screen = 2; menuOpen = false }
-                    IconBtn(2) { screen = 3; menuOpen = false }
-                    if (active) {
-                        IconBtn(3) {
+
+                    // CHAT
+
+                    IconBtn(0) {
+
+                        if (NightVoiceService.isRunning) {
                             NightVoiceService.stop(this@MainActivity)
+                            active = false
+                        }
+
+                        screen = 1
+                        menuOpen = false
+                    }
+
+                    // DATA
+
+                    IconBtn(1) {
+                        screen = 2
+                        menuOpen = false
+                    }
+
+                    // SETTINGS
+
+                    IconBtn(2) {
+                        screen = 3
+                        menuOpen = false
+                    }
+
+                    // STOP VOICE
+
+                    if (active) {
+
+                        IconBtn(3) {
+
+                            NightVoiceService.stop(this@MainActivity)
+
                             active = false
                             menuOpen = false
                         }
@@ -259,69 +412,268 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // CHAT SCREEN
+
     @Composable
     private fun ChatScreen() {
-        BackHandler { screen = 0 }
+
+        BackHandler {
+            screen = 0
+        }
+
+        var draft by remember {
+            mutableStateOf("")
+        }
+
         val tick = chatTick
-        val log = remember(tick) { NightData.getLog(150) }
+
+        val log = remember(tick) {
+            NightData.getLog(150)
+        }
+
         val scroll = rememberScrollState()
-        LaunchedEffect(log.size) { scroll.scrollTo(Int.MAX_VALUE) }
+
+        val assistant = remember {
+            OfflineAssistant(applicationContext)
+        }
+
+        fun sendMessage() {
+
+            val message = draft.trim()
+
+            if (message.isBlank()) return
+
+            // STOP MICROPHONE DURING CHAT
+
+            if (NightVoiceService.isRunning) {
+
+                NightVoiceService.stop(this@MainActivity)
+                active = false
+            }
+
+            // SAVE USER MESSAGE
+
+            NightData.addLog("u", message)
+
+            draft = ""
+
+            // OFFLINE AI REPLY
+
+            val answer = try {
+
+                assistant.reply(message)
+
+            } catch (_: Exception) {
+
+                "माफ़ कीजिए, अभी जवाब तैयार नहीं हो पाया। फिर कोशिश करें।"
+            }
+
+            // SAVE NIGHT REPLY
+
+            NightData.addLog("n", answer)
+
+            chatTick++
+        }
+
+        LaunchedEffect(log.size, tick) {
+            scroll.animateScrollTo(Int.MAX_VALUE)
+        }
+
         Column(
             Modifier
                 .fillMaxSize()
                 .background(Color(0xFF05070F))
                 .statusBarsPadding()
-                .padding(20.dp)
+                .padding(16.dp)
         ) {
+
             Title("बातचीत")
+
             Spacer(Modifier.height(12.dp))
+
+            // CHAT HISTORY
+
             Column(
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(scroll),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+
+                verticalArrangement =
+                    Arrangement.spacedBy(10.dp)
             ) {
+
                 log.forEach { (who, text) ->
+
                     when (who) {
-                        "u" -> BasicText("तुम: $text", style = TextStyle(color = Color(0xFFB7C4E0), fontSize = 15.sp))
-                        "n" -> BasicText("नाइट: $text", style = TextStyle(color = Color(0xFF00E5FF), fontSize = 15.sp))
-                        else -> BasicText("• $text", style = TextStyle(color = Color(0xFF6B7690), fontSize = 12.sp))
+
+                        "u" -> BasicText(
+                            "तुम: $text",
+                            style = TextStyle(
+                                color = Color(0xFFB7C4E0),
+                                fontSize = 15.sp
+                            )
+                        )
+
+                        "n" -> BasicText(
+                            "NIGHT: $text",
+                            style = TextStyle(
+                                color = Color(0xFF00E5FF),
+                                fontSize = 15.sp
+                            )
+                        )
+
+                        else -> BasicText(
+                            "• $text",
+                            style = TextStyle(
+                                color = Color(0xFF6B7690),
+                                fontSize = 12.sp
+                            )
+                        )
                     }
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            Btn("वापस") { screen = 0 }
+
+            Spacer(Modifier.height(10.dp))
+
+            // MESSAGE INPUT
+
+            OutlinedTextField(
+                value = draft,
+
+                onValueChange = {
+                    draft = it
+                },
+
+                modifier = Modifier.fillMaxWidth(),
+
+                label = {
+                    Text("NIGHT से बात करें…")
+                },
+
+                singleLine = false,
+
+                maxLines = 4,
+
+                keyboardOptions = KeyboardOptions(
+                    imeAction = ImeAction.Send
+                )
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+
+                horizontalArrangement =
+                    Arrangement.spacedBy(10.dp),
+
+                verticalAlignment =
+                    Alignment.CenterVertically
+            ) {
+
+                // SEND BUTTON
+
+                Button(
+                    onClick = {
+                        sendMessage()
+                    },
+
+                    modifier = Modifier.weight(1f),
+
+                    enabled = draft.isNotBlank()
+                ) {
+                    Text("भेजें")
+                }
+
+                // BACK BUTTON
+
+                Button(
+                    onClick = {
+                        screen = 0
+                    },
+
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("वापस")
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+
+            Info(
+                "Text Chat Offline Brain से काम करता है। Chat खोलने पर Voice Mic रोक दिया जाता है।"
+            )
         }
     }
 
+    // DATA SCREEN
+
     @Composable
     private fun DataScreen() {
-        BackHandler { screen = 0 }
+
+        BackHandler {
+            screen = 0
+        }
+
         val tick = chatTick
-        val pairs = remember(tick, dataMsg) { NightData.pairCount() }
-        val lines = remember(tick, dataMsg) { NightData.logCount() }
+
+        val pairs = remember(tick, dataMsg) {
+            NightData.pairCount()
+        }
+
+        val lines = remember(tick, dataMsg) {
+            NightData.logCount()
+        }
+
         Column(
             Modifier
                 .fillMaxSize()
                 .background(Color(0xFF05070F))
                 .statusBarsPadding()
                 .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+
+            verticalArrangement =
+                Arrangement.spacedBy(14.dp)
         ) {
+
             Title("डेटा सेव / लोड")
-            Info("सीखे हुए जवाब: $pairs   |   बातचीत की लाइनें: $lines")
-            Btn("डेटा डाउनलोड करो (फाइल में सेव)") { startExport() }
-            Btn("डेटा अपलोड करो (फाइल से लोड)") { startImport() }
-            if (dataMsg.isNotEmpty()) Info(dataMsg)
-            Info("डाउनलोड की गई फाइल को किसी भी फोन या ऐप वर्जन में अपलोड करोगे तो नाइट सब कुछ याद कर लेगा।")
-            Btn("वापस") { screen = 0 }
+
+            Info(
+                "सीखे हुए जवाब: $pairs   |   बातचीत की लाइनें: $lines"
+            )
+
+            Btn("डेटा डाउनलोड करो (फाइल में सेव)") {
+                startExport()
+            }
+
+            Btn("डेटा अपलोड करो (फाइल से लोड)") {
+                startImport()
+            }
+
+            if (dataMsg.isNotEmpty()) {
+                Info(dataMsg)
+            }
+
+            Info(
+                "डाउनलोड की गई फाइल को किसी भी फोन या ऐप वर्जन में अपलोड करोगे तो नाइट सब कुछ याद कर लेगा।"
+            )
+
+            Btn("वापस") {
+                screen = 0
+            }
         }
     }
 
+    // SETTINGS SCREEN
+
     @Composable
     private fun SettingsScreen() {
-        BackHandler { screen = 0 }
+
+        BackHandler {
+            screen = 0
+        }
+
         Column(
             Modifier
                 .fillMaxSize()
@@ -329,123 +681,70 @@ class MainActivity : ComponentActivity() {
                 .statusBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+
+            verticalArrangement =
+                Arrangement.spacedBy(14.dp)
         ) {
+
             Title("सेटिंग")
-            MaterialTheme(colorScheme = darkColorScheme()) {
-                Surface(color = Color.Transparent, contentColor = Color.White) {
+
+            MaterialTheme(
+                colorScheme = darkColorScheme()
+            ) {
+                Surface(
+                    color = Color.Transparent,
+                    contentColor = Color.White
+                ) {
                     ServerSettingsSection()
                 }
             }
+
             Btn("लड़के की आवाज़") {
+
                 NightData.setFact("voice", "boy")
+
                 settingsMsg = "लड़के की आवाज़ चुनी गई।"
             }
+
             Btn("लड़की की आवाज़") {
+
                 NightData.setFact("voice", "girl")
+
                 settingsMsg = "लड़की की आवाज़ चुनी गई।"
             }
+
             Btn("बाकी ऐप के ऊपर खुलने की अनुमति दो") {
+
                 try {
+
                     startActivity(
-                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:$packageName")
+                        )
                     )
+
                 } catch (e: Exception) {
+
                     settingsMsg = "यह सेटिंग नहीं खुल पाई।"
                 }
             }
+
             if (active) {
+
                 Btn("सुनना बंद करो") {
+
                     NightVoiceService.stop(this@MainActivity)
+
                     active = false
+
                     settingsMsg = "सुनना बंद हो गया।"
                 }
             }
-            if (settingsMsg.isNotEmpty()) Info(settingsMsg)
-            Btn("वापस") { screen = 0 }
-        }
-    }
 
-    // ---------------- chhote hisse ----------------
-
-    @Composable
-    private fun Title(text: String) {
-        BasicText(text, style = TextStyle(color = Color.White, fontSize = 22.sp))
-    }
-
-    @Composable
-    private fun Info(text: String) {
-        BasicText(text, style = TextStyle(color = Color(0xFFB7C4E0), fontSize = 14.sp))
-    }
-
-    @Composable
-    private fun Btn(label: String, onClick: () -> Unit) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .background(Color(0xFF0B1A33))
-                .clickable { onClick() }
-                .padding(16.dp)
-        ) {
-            BasicText(label, style = TextStyle(color = Color(0xFF00E5FF), fontSize = 17.sp))
-        }
-    }
-
-    @Composable
-    private fun IconBtn(kind: Int, onClick: () -> Unit) {
-        Box(
-            Modifier
-                .size(58.dp)
-                .clip(CircleShape)
-                .background(Color(0x2200E5FF))
-                .clickable { onClick() },
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(Modifier.size(26.dp)) { drawNightIcon(kind) }
-        }
-    }
-
-    private fun DrawScope.drawNightIcon(kind: Int) {
-        val c = Color(0xFF00E5FF)
-        val w = size.minDimension
-        val sw = w * 0.09f
-        when (kind) {
-            0 -> { // बातचीत
-                drawRoundRect(
-                    c,
-                    topLeft = Offset(w * 0.08f, w * 0.12f),
-                    size = Size(w * 0.84f, w * 0.6f),
-                    cornerRadius = CornerRadius(w * 0.14f),
-                    style = Stroke(sw)
-                )
-                drawLine(c, Offset(w * 0.3f, w * 0.72f), Offset(w * 0.22f, w * 0.92f), sw, StrokeCap.Round)
-                drawLine(c, Offset(w * 0.22f, w * 0.92f), Offset(w * 0.5f, w * 0.72f), sw, StrokeCap.Round)
+            if (settingsMsg.isNotEmpty()) {
+                Info(settingsMsg)
             }
-            1 -> { // डेटा
-                drawLine(c, Offset(w * 0.5f, w * 0.08f), Offset(w * 0.5f, w * 0.62f), sw, StrokeCap.Round)
-                drawLine(c, Offset(w * 0.28f, w * 0.42f), Offset(w * 0.5f, w * 0.64f), sw, StrokeCap.Round)
-                drawLine(c, Offset(w * 0.72f, w * 0.42f), Offset(w * 0.5f, w * 0.64f), sw, StrokeCap.Round)
-                drawLine(c, Offset(w * 0.12f, w * 0.9f), Offset(w * 0.88f, w * 0.9f), sw, StrokeCap.Round)
-                drawLine(c, Offset(w * 0.12f, w * 0.72f), Offset(w * 0.12f, w * 0.9f), sw, StrokeCap.Round)
-                drawLine(c, Offset(w * 0.88f, w * 0.72f), Offset(w * 0.88f, w * 0.9f), sw, StrokeCap.Round)
-            }
-            2 -> { // सेटिंग
-                drawCircle(c, radius = w * 0.26f, style = Stroke(sw))
-                drawCircle(c, radius = w * 0.09f)
-                for (i in 0 until 8) {
-                    rotate(i * 45f) {
-                        drawLine(c, Offset(w * 0.5f, w * 0.04f), Offset(w * 0.5f, w * 0.17f), sw, StrokeCap.Round)
-                    }
-                }
-            }
-            else -> { // बंद करो
-                drawRoundRect(
-                    Color(0xFFFF4D6D),
-                    topLeft = Offset(w * 0.2f, w * 0.2f),
-                    size = Size(w * 0.6f, w * 0.6f),
-                    cornerRadius = CornerRadius(w * 0.1f)
-                )
-            }
-        }
-    }
-}
+
+            Btn("वापस") {
+                screen = 
