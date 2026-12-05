@@ -409,8 +409,7 @@ class NightVoiceService : Service() {
         if (!active || paused || listening || speaking) return
 
         handler.removeCallbacks(retryRunnable)
-
-        handler.postDelayed(
+                handler.postDelayed(
             retryRunnable,
             retryDelay
         )
@@ -622,28 +621,41 @@ class NightVoiceService : Service() {
 
         updateNotification("NIGHT सोच रहा है")
 
-        // पहले ऑफलाइन: फोन कंट्रोल और बातचीत
-        val offline = try {
+        // 1. सबसे पहले फोन कंट्रोल और पहले से उपलब्ध ऑफलाइन कमांड
+        val phoneReply = try {
             PhoneBrain.handle(applicationContext, message)
         } catch (e: Exception) {
             null
         }
 
-        if (offline != null) {
-            speak(offline)
+        if (phoneReply != null) {
+            speak(phoneReply)
             return
         }
 
-        // बड़े सवाल: server तभी, जब सेट हो
+        // 2. अतिरिक्त ऑफलाइन बातचीत
+        val offlineReply = try {
+            OfflineConversationBrain.answer(message)
+        } catch (e: Exception) {
+            null
+        }
+
+        if (offlineReply != null) {
+            speak(offlineReply)
+            return
+        }
+
+        // 3. इंटरनेट/server उपलब्ध न हो तो सुरक्षित offline fallback
         if (!Config.isReady(this)) {
-            speak(PhoneBrain.fallback())
+            speak(
+                "यह सवाल मेरी Offline जानकारी में अभी उपलब्ध नहीं है। इंटरनेट कनेक्शन मिलने पर मैं बेहतर जवाब दे सकूँगा।"
+            )
             return
         }
 
+        // 4. Online AI fallback
         scope.launch {
-
             try {
-
                 val result = api.chat(
                     message,
                     history
@@ -659,13 +671,13 @@ class NightVoiceService : Service() {
                 }
 
                 updateNotification("NIGHT जवाब दे रहा है")
-
                 speak(result.reply)
 
             } catch (e: Exception) {
-
                 if (active) {
-                    speak("माफ कीजिए, अभी सर्वर से कनेक्शन नहीं हो पाया।")
+                    speak(
+                        "अभी Online Server से कनेक्शन नहीं हो पाया। मैं Offline Mode में तैयार हूँ।"
+                    )
                 }
             }
         }
@@ -806,4 +818,3 @@ class NightVoiceService : Service() {
         return null
     }
 }
-    
