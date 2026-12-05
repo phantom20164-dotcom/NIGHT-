@@ -1,3 +1,4 @@
+
 package com.nightai.app
 
 import android.Manifest
@@ -60,7 +61,6 @@ class NightVoiceService : Service() {
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
 
-    // Offline recognizer first; fallback to system default when needed.
     private var useSystemDefaultRecognizer = false
     private var recognitionMode = NightSpeechMode.Mode.OFFLINE
 
@@ -632,7 +632,7 @@ class NightVoiceService : Service() {
 
         updateNotification("NIGHT सोच रहा है")
 
-        // 1. Phone commands and existing offline commands
+        // Phone commands
         val phoneReply = try {
             PhoneBrain.handle(applicationContext, message)
         } catch (e: Exception) {
@@ -644,9 +644,9 @@ class NightVoiceService : Service() {
             return
         }
 
-        // 2. Offline conversation
+        // Offline conversation
         val offlineReply = try {
-            OfflineConversationBrain.answer(message)
+            LocalBrain.answer(message)
         } catch (e: Exception) {
             null
         }
@@ -656,7 +656,7 @@ class NightVoiceService : Service() {
             return
         }
 
-        // 3. Offline fallback if server is unavailable
+        // Offline fallback if server is unavailable
         if (!Config.isReady(this)) {
             speak(
                 "यह सवाल मेरी Offline जानकारी में अभी उपलब्ध नहीं है। इंटरनेट कनेक्शन मिलने पर मैं बेहतर जवाब दे सकूँगा।"
@@ -664,9 +664,13 @@ class NightVoiceService : Service() {
             return
         }
 
-        // 4. Online AI fallback
+        // Online AI
         scope.launch {
             try {
                 val result = api.chat(message, history.toList())
 
-                histor
+                history.add("user" to message)
+                history.add("assistant" to result.reply)
+
+                while (history.size > 24) {
+          
