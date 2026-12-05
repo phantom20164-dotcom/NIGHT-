@@ -25,6 +25,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,17 +34,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
@@ -226,18 +235,17 @@ class MainActivity : ComponentActivity() {
             }
 
             if (menuOpen) {
-                Column(
+                Row(
                     modifier = Modifier
-                        .align(Alignment.Center)
-                        .background(Color(0xEE0B1020))
-                        .padding(24.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 110.dp),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
-                    MenuItem("बातचीत") { screen = 1; menuOpen = false }
-                    MenuItem("डेटा सेव / लोड") { screen = 2; menuOpen = false }
-                    MenuItem("सेटिंग") { screen = 3; menuOpen = false }
+                    IconBtn(0) { screen = 1; menuOpen = false }
+                    IconBtn(1) { screen = 2; menuOpen = false }
+                    IconBtn(2) { screen = 3; menuOpen = false }
                     if (active) {
-                        MenuItem("सुनना बंद करो") {
+                        IconBtn(3) {
                             NightVoiceService.stop(this@MainActivity)
                             active = false
                             menuOpen = false
@@ -252,7 +260,9 @@ class MainActivity : ComponentActivity() {
     private fun ChatScreen() {
         BackHandler { screen = 0 }
         val tick = chatTick
-        val log = NightData.getLog(150)
+        val log = remember(tick) { NightData.getLog(150) }
+        val scroll = rememberScrollState()
+        LaunchedEffect(log.size) { scroll.scrollTo(Int.MAX_VALUE) }
         Column(
             Modifier
                 .fillMaxSize()
@@ -260,19 +270,21 @@ class MainActivity : ComponentActivity() {
                 .statusBarsPadding()
                 .padding(20.dp)
         ) {
-            Title("बातचीत ($tick)".replace(" ($tick)", ""))
+            Title("बातचीत")
             Spacer(Modifier.height(12.dp))
             Column(
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(scroll),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 log.forEach { (who, text) ->
-                    val label = if (who == "u") "तुम: " else "नाइट: "
-                    val c = if (who == "u") Color(0xFFB7C4E0) else Color(0xFF00E5FF)
-                    BasicText(label + text, style = TextStyle(color = c, fontSize = 15.sp))
+                    when (who) {
+                        "u" -> BasicText("तुम: $text", style = TextStyle(color = Color(0xFFB7C4E0), fontSize = 15.sp))
+                        "n" -> BasicText("नाइट: $text", style = TextStyle(color = Color(0xFF00E5FF), fontSize = 15.sp))
+                        else -> BasicText("• $text", style = TextStyle(color = Color(0xFF6B7690), fontSize = 12.sp))
+                    }
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -284,6 +296,8 @@ class MainActivity : ComponentActivity() {
     private fun DataScreen() {
         BackHandler { screen = 0 }
         val tick = chatTick
+        val pairs = remember(tick, dataMsg) { NightData.pairCount() }
+        val lines = remember(tick, dataMsg) { NightData.logCount() }
         Column(
             Modifier
                 .fillMaxSize()
@@ -293,7 +307,7 @@ class MainActivity : ComponentActivity() {
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Title("डेटा सेव / लोड")
-            Info("सीखे हुए जवाब: ${NightData.pairCount()}   |   बातचीत की लाइनें: ${NightData.logCount()}${if (tick < 0) "" else ""}")
+            Info("सीखे हुए जवाब: $pairs   |   बातचीत की लाइनें: $lines")
             Btn("डेटा डाउनलोड करो (फाइल में सेव)") { startExport() }
             Btn("डेटा अपलोड करो (फाइल से लोड)") { startImport() }
             if (dataMsg.isNotEmpty()) Info(dataMsg)
@@ -369,11 +383,60 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun MenuItem(label: String, onClick: () -> Unit) {
-        BasicText(
-            label,
-            modifier = Modifier.clickable { onClick() },
-            style = TextStyle(color = Color(0xFF00E5FF), fontSize = 20.sp)
-        )
+    private fun IconBtn(kind: Int, onClick: () -> Unit) {
+        Box(
+            Modifier
+                .size(58.dp)
+                .clip(CircleShape)
+                .background(Color(0x2200E5FF))
+                .clickable { onClick() },
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(Modifier.size(26.dp)) { drawNightIcon(kind) }
+        }
+    }
+
+    private fun DrawScope.drawNightIcon(kind: Int) {
+        val c = Color(0xFF00E5FF)
+        val w = size.minDimension
+        val sw = w * 0.09f
+        when (kind) {
+            0 -> { // बातचीत
+                drawRoundRect(
+                    c,
+                    topLeft = Offset(w * 0.08f, w * 0.12f),
+                    size = Size(w * 0.84f, w * 0.6f),
+                    cornerRadius = CornerRadius(w * 0.14f),
+                    style = Stroke(sw)
+                )
+                drawLine(c, Offset(w * 0.3f, w * 0.72f), Offset(w * 0.22f, w * 0.92f), sw, StrokeCap.Round)
+                drawLine(c, Offset(w * 0.22f, w * 0.92f), Offset(w * 0.5f, w * 0.72f), sw, StrokeCap.Round)
+            }
+            1 -> { // डेटा
+                drawLine(c, Offset(w * 0.5f, w * 0.08f), Offset(w * 0.5f, w * 0.62f), sw, StrokeCap.Round)
+                drawLine(c, Offset(w * 0.28f, w * 0.42f), Offset(w * 0.5f, w * 0.64f), sw, StrokeCap.Round)
+                drawLine(c, Offset(w * 0.72f, w * 0.42f), Offset(w * 0.5f, w * 0.64f), sw, StrokeCap.Round)
+                drawLine(c, Offset(w * 0.12f, w * 0.9f), Offset(w * 0.88f, w * 0.9f), sw, StrokeCap.Round)
+                drawLine(c, Offset(w * 0.12f, w * 0.72f), Offset(w * 0.12f, w * 0.9f), sw, StrokeCap.Round)
+                drawLine(c, Offset(w * 0.88f, w * 0.72f), Offset(w * 0.88f, w * 0.9f), sw, StrokeCap.Round)
+            }
+            2 -> { // सेटिंग
+                drawCircle(c, radius = w * 0.26f, style = Stroke(sw))
+                drawCircle(c, radius = w * 0.09f)
+                for (i in 0 until 8) {
+                    rotate(i * 45f) {
+                        drawLine(c, Offset(w * 0.5f, w * 0.04f), Offset(w * 0.5f, w * 0.17f), sw, StrokeCap.Round)
+                    }
+                }
+            }
+            else -> { // बंद करो
+                drawRoundRect(
+                    Color(0xFFFF4D6D),
+                    topLeft = Offset(w * 0.2f, w * 0.2f),
+                    size = Size(w * 0.6f, w * 0.6f),
+                    cornerRadius = CornerRadius(w * 0.1f)
+                )
+            }
+        }
     }
 }
