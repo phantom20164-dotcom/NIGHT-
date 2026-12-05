@@ -6,9 +6,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -35,6 +38,8 @@ class NightVoiceService : Service() {
     companion object {
         const val ACTION_START = "com.nightai.app.START_VOICE"
         const val ACTION_STOP = "com.nightai.app.STOP_VOICE"
+        const val ACTION_PAUSE = "com.nightai.app.PAUSE_VOICE"
+        const val ACTION_RESUME = "com.nightai.app.RESUME_VOICE"
 
         private const val CHANNEL_ID = "night_voice_channel"
         private const val NOTIFICATION_ID = 301
@@ -59,6 +64,61 @@ class NightVoiceService : Service() {
 
     private var ttsReady = false
     private var active = false
+    private var paused = false
+    private var beepMuted = false
+
+    // beep (टन) की आवाज़ दबाने के लिए: सुनना शुरू होते ही थोड़ी देर music stream mute
+    private val unmuteRunnable = Runnable { unmuteBeep() }
+
+    private fun muteBeep() {
+        if (beepMuted) return
+        try {
+            val am = getSystemService(AudioManager::class.java)
+            am.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                AudioManager.ADJUST_MUTE,
+                0
+            )
+            beepMuted = true
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun unmuteBeep() {
+        if (!beepMuted) return
+        try {
+            val am = getSystemService(AudioManager::class.java)
+            am.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                AudioManager.ADJUST_UNMUTE,
+                0
+            )
+        } catch (e: Exception) {
+        }
+        beepMuted = false
+    }
+
+    // Google का recognizer हो तो वही इस्तेमाल करो (कई फ़ोन में default कमज़ोर होता है)
+    private fun newRecognizer(): SpeechRecognizer {
+        val google = ComponentName(
+            "com.google.android.googlequicksearchbox",
+            "com.google.android.voicesearch.serviceapi.GoogleRecognitionService"
+        )
+        return try {
+            packageManager.getServiceInfo(google, 0)
+            SpeechRecognizer.createSpeechRecognizer(this, google)
+        } catch (e: Exception) {
+            SpeechRecognizer.createSpeechRecognizer(this)
+        }
+    }
+
+    // अगर बोलना शुरू होने की खबर न आए तो सुनना हमेशा के लिए न अटके
+    private val speakGuard = Runnable {
+        if (speaking) {
+            speaking = false
+            scheduleListening()
+        }
+    }
     private var listening = false
     private var speaking = false
     private var retryDelay = 1000L
@@ -68,7 +128,7 @@ class NightVoiceService : Service() {
     private lateinit var api: NightApi
 
     private val retryRunnable = Runnable {
-        if (active && !listening && !speaking) {
+        if (active && !paused && !listening && !speaking) {
             startListening()
         }
     }
@@ -134,6 +194,14 @@ class NightVoiceService : Service() {
                 stopVoiceService()
             }
 
+            ACTION_PAUSE -> {
+                pauseVoice()
+            }
+
+            ACTION_RESUME -> {
+                resumeVoice()
+            }
+
             else -> {
                 stopVoiceService()
             }
@@ -169,6 +237,19 @@ class NightVoiceService : Service() {
             NightVoiceService::class.java
         ).setAction(ACTION_STOP)
 
+        val toggleIntent = Intent(
+            this,
+            NightVoiceService::class.java
+        ).setAction(if (paused) ACTION_RESUME else ACTION_PAUSE)
+
+        val pendingToggle = PendingIntent.getService(
+            this,
+            303,
+            toggleIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE
+        )
+
         val pendingStop = PendingIntent.getService(
             this,
             302,
@@ -188,6 +269,11 @@ class NightVoiceService : Service() {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .addAction(
                 android.R.drawable.ic_media_pause,
+                if (paused) "चालू करें" else "रोकें (Gboard माइक)",
+                pendingToggle
+            )
+            .addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
                 "STOP",
                 pendingStop
             )
@@ -196,7 +282,7 @@ class NightVoiceService : Service() {
 
     private fun updateNotification(message: String) {
 
-        if (!active) return
+        if (!active || paused) return
 
         getSystemService(
             NotificationManager::class.java
@@ -206,13 +292,21 @@ class NightVoiceService : Service() {
         )
     }
 
-    private fun initializeTts() {
+    private fun initializeTts(enginePackage: String? = "com.google.android.tts") {
 
-        tts = TextToSpeech(this) { status ->
+        val onInit = TextToSpeech.OnInitListener { status ->
+
+            if (status != TextToSpeech.SUCCESS && enginePackage != null) {
+                // Google TTS नहीं मिला तो फ़ोन का default engine आज़माओ
+                tts?.runCatching { shutdown() }
+                tts = null
+                initializeTts(null)
+                return@OnInitListener
+            }
 
             if (status == TextToSpeech.SUCCESS) {
 
-                val engine = tts ?: return@TextToSpeech
+                val engine = tts ?: return@OnInitListener
 
                 val hindi = engine.setLanguage(
                     Locale.forLanguageTag("hi-IN")
@@ -223,7 +317,25 @@ class NightVoiceService : Service() {
                     hindi == TextToSpeech.LANG_NOT_SUPPORTED
                 ) {
                     engine.setLanguage(Locale.US)
+
+                    // Hindi आवाज़ फ़ोन में नहीं है: इसी वजह से बोलना चुप या अजीब होता है
+                    updateNotification("Hindi आवाज़ डाउनलोड करें: Settings > Text-to-speech")
+
+                    try {
+                        startActivity(
+                            Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    } catch (e: Exception) {
+                    }
                 }
+
+                engine.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
 
                 applyFemaleVoice(engine)
 
@@ -235,12 +347,14 @@ class NightVoiceService : Service() {
                         }
 
                         override fun onDone(utteranceId: String?) {
+                            handler.removeCallbacks(speakGuard)
                             speaking = false
                             handler.post { scheduleListening() }
                         }
 
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) {
+                            handler.removeCallbacks(speakGuard)
                             speaking = false
                             handler.post { scheduleListening() }
                         }
@@ -258,13 +372,23 @@ class NightVoiceService : Service() {
                 ttsReady = false
             }
         }
+
+        tts = if (enginePackage != null) {
+            TextToSpeech(this, onInit, enginePackage)
+        } else {
+            TextToSpeech(this, onInit)
+        }
     }
 
     // Female awaaz chunna: pehle "female" naam wali voice, warna pitch thoda upar
     private fun applyFemaleVoice(engine: TextToSpeech) {
         try {
             val lang = engine.language?.language ?: "hi"
-            val all = engine.voices?.filter { it.locale.language == lang }.orEmpty()
+            val all = engine.voices?.filter {
+                it.locale.language == lang &&
+                    !it.isNetworkConnectionRequired &&
+                    !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+            }.orEmpty()
 
             val female = all.firstOrNull { it.name.contains("female", true) }
                 ?: all.firstOrNull { it.name.contains("-hia-") || it.name.contains("-hic-") }
@@ -282,7 +406,7 @@ class NightVoiceService : Service() {
 
     private fun scheduleListening() {
 
-        if (!active || listening || speaking) return
+        if (!active || paused || listening || speaking) return
 
         handler.removeCallbacks(retryRunnable)
 
@@ -294,7 +418,7 @@ class NightVoiceService : Service() {
 
     private fun startListening() {
 
-        if (!active || listening || speaking) return
+        if (!active || paused || listening || speaking) return
 
         if (
             ContextCompat.checkSelfPermission(
@@ -324,7 +448,7 @@ class NightVoiceService : Service() {
                 destroy()
             }
 
-            recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+            recognizer = newRecognizer()
 
             recognizer?.setRecognitionListener(
 
@@ -456,7 +580,23 @@ class NightVoiceService : Service() {
                     RecognizerIntent.EXTRA_PREFER_OFFLINE,
                     false
                 )
+
+                // बात पूरी होने तक रुको: बीच में सुनना न कटे
+                putExtra(
+                    RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
+                    2500L
+                )
+                putExtra(
+                    RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                    2000L
+                )
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
             }
+
+            muteBeep()
+            handler.removeCallbacks(unmuteRunnable)
+            handler.postDelayed(unmuteRunnable, 700L)
 
             recognizer?.startListening(speechIntent)
 
@@ -518,97 +658,4 @@ class NightVoiceService : Service() {
                     history.removeAt(0)
                 }
 
-                updateNotification("NIGHT जवाब दे रहा है")
-
-                speak(result.reply)
-
-            } catch (e: Exception) {
-
-                if (active) {
-                    speak("माफ कीजिए, अभी सर्वर से कनेक्शन नहीं हो पाया।")
-                }
-            }
-        }
-    }
-
-    private fun speak(message: String) {
-
-        if (!active) return
-
-        if (!ttsReady || tts == null) {
-            scheduleListening()
-            return
-        }
-
-        val cleanMessage = message
-            .replace(Regex("[*#_`>]"), "")
-            .take(3500)
-
-        val result = tts?.speak(
-            cleanMessage,
-            TextToSpeech.QUEUE_FLUSH,
-            null,
-            "night-background-reply"
-        )
-
-        if (result == TextToSpeech.ERROR) {
-            speaking = false
-            scheduleListening()
-        }
-    }
-
-    private fun stopVoiceService() {
-
-        active = false
-        setRunning(false)
-        listening = false
-        speaking = false
-
-        handler.removeCallbacksAndMessages(null)
-
-        recognizer?.runCatching {
-            cancel()
-            destroy()
-        }
-
-        recognizer = null
-
-        tts?.runCatching {
-            stop()
-        }
-
-        stopForeground(STOP_FOREGROUND_REMOVE)
-
-        stopSelf()
-    }
-
-    override fun onDestroy() {
-
-        active = false
-        setRunning(false)
-
-        handler.removeCallbacksAndMessages(null)
-
-        recognizer?.runCatching {
-            cancel()
-            destroy()
-        }
-
-        recognizer = null
-
-        tts?.runCatching {
-            stop()
-            shutdown()
-        }
-
-        tts = null
-
-        scope.cancel()
-
-        super.onDestroy()
-    }
-
-    override fun onBind(intent: Intent?): IBinder? {
-        return null
-    }
-}
+                updateNotificatio
