@@ -225,6 +225,8 @@ class NightVoiceService : Service() {
                     engine.setLanguage(Locale.US)
                 }
 
+                applyFemaleVoice(engine)
+
                 engine.setOnUtteranceProgressListener(
                     object : UtteranceProgressListener() {
 
@@ -255,6 +257,26 @@ class NightVoiceService : Service() {
 
                 ttsReady = false
             }
+        }
+    }
+
+    // Female awaaz chunna: pehle "female" naam wali voice, warna pitch thoda upar
+    private fun applyFemaleVoice(engine: TextToSpeech) {
+        try {
+            val lang = engine.language?.language ?: "hi"
+            val all = engine.voices?.filter { it.locale.language == lang }.orEmpty()
+
+            val female = all.firstOrNull { it.name.contains("female", true) }
+                ?: all.firstOrNull { it.name.contains("-hia-") || it.name.contains("-hic-") }
+
+            if (female != null) {
+                engine.voice = female
+            }
+
+            engine.setPitch(1.2f)
+            engine.setSpeechRate(1.0f)
+        } catch (e: Exception) {
+            engine.setPitch(1.25f)
         }
     }
 
