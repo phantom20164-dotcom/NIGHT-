@@ -3,9 +3,9 @@ package com.nightai.app
 import android.content.Context
 
 object ServerPrefs {
-    private const val FILE = "night_server_prefs"
+    private const val FILE = "night_prefs"
     private const val KEY_URL = "server_url"
-    private const val KEY_TOKEN = "app_token"
+    private const val KEY_TOKEN = "APP_TOKEN"
     const val DEFAULT_URL = "https://night-xi-flame.vercel.app"
 
     private fun prefs(context: Context) =
