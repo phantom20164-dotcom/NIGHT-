@@ -3,7 +3,9 @@ package com.nightai.app
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -41,7 +43,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import org.json.JSONObject
 import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
@@ -116,10 +117,6 @@ private fun NightHome() {
     }
 
     fun startVoice() {
-        if (!Config.isReady(context)) {
-            hint = "Settings में Server URL और Token डालें (circle पर double tap करें)"
-            return
-        }
         try {
             val i = Intent(context, NightVoiceService::class.java).apply {
                 action = NightVoiceService.ACTION_START
@@ -131,9 +128,16 @@ private fun NightHome() {
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) startVoice() else hint = "Voice के लिए Microphone permission जरूरी है"
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        if (ContextCompat.checkSelfPermission(
+                context, Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+        ) {
+            startVoice()
+        } else {
+            hint = "Voice के लिए Microphone permission जरूरी है"
+        }
     }
 
     fun toggleVoice() {
@@ -146,7 +150,15 @@ private fun NightHome() {
         ) {
             startVoice()
         } else {
-            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            val perms = buildList {
+                add(Manifest.permission.RECORD_AUDIO)
+                add(Manifest.permission.READ_CONTACTS)
+                add(Manifest.permission.CALL_PHONE)
+                if (Build.VERSION.SDK_INT >= 33) {
+                    add(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }.toTypedArray()
+            permissionLauncher.launch(perms)
         }
     }
 
@@ -157,33 +169,21 @@ private fun NightHome() {
         messages.add(ChatLine("user", message))
         input = ""
 
-        val app = LocalBrain.appName(message)
-        if (app != null) {
-            try {
-                val result = DeviceActions.run(
-                    context, "open_app",
-                    JSONObject().put("app_name", app)
-                )
-                messages.add(ChatLine("assistant", result))
-            } catch (_: Exception) {
-                messages.add(ChatLine("assistant", "यह ऐप नहीं खुल पाया। ऐप का नाम जाँचें।"))
-            }
+        // ऑफलाइन: फोन कंट्रोल और बातचीत
+        val offline = try {
+            PhoneBrain.handle(context, message)
+        } catch (_: Exception) {
+            null
+        }
+
+        if (offline != null) {
+            messages.add(ChatLine("assistant", offline))
             return
         }
 
-        val localAnswer = LocalBrain.answer(message)
-        if (localAnswer != null) {
-            messages.add(ChatLine("assistant", localAnswer))
-            return
-        }
-
+        // बड़े सवाल: server तभी, जब सेट हो
         if (!Config.isReady(context)) {
-            messages.add(
-                ChatLine(
-                    "assistant",
-                    "इस सवाल के लिए ऑनलाइन जानकारी चाहिए। पहले Settings में Server URL और Token डालें।"
-                )
-            )
+            messages.add(ChatLine("assistant", PhoneBrain.fallback()))
             return
         }
 
@@ -343,7 +343,7 @@ private fun NightHome() {
                 }
             }
 
-            // नीचे: Chat सिर्फ double tap के बाद
+            // नीचे: Phone Control और Chat सिर्फ double tap के बाद
             AnimatedVisibility(controlsVisible) {
                 Column(
                     modifier = Modifier
@@ -400,6 +400,21 @@ private fun NightHome() {
                         if (busy) {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            context.startActivity(
+                                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            if (NightAccessibilityService.isEnabled()) "Phone Control चालू है ✓"
+                            else "Phone Control चालू करें"
+                        )
                     }
 
                     OutlinedButton(
