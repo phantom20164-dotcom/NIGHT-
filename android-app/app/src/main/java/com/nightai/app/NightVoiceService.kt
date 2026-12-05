@@ -404,7 +404,7 @@ class NightVoiceService : Service() {
         }
     }
 
-    private fun scheduleListening() {
+        private fun scheduleListening() {
 
         if (!active || paused || listening || speaking) return
 
@@ -658,4 +658,151 @@ class NightVoiceService : Service() {
                     history.removeAt(0)
                 }
 
-                updateNotificatio
+                updateNotification("NIGHT जवाब दे रहा है")
+
+                speak(result.reply)
+
+            } catch (e: Exception) {
+
+                if (active) {
+                    speak("माफ कीजिए, अभी सर्वर से कनेक्शन नहीं हो पाया।")
+                }
+            }
+        }
+    }
+
+    private fun speak(message: String) {
+
+        if (!active) return
+
+        unmuteBeep()
+
+        if (!ttsReady || tts == null) {
+            updateNotification("आवाज़ (TTS) अभी तैयार नहीं है")
+            scheduleListening()
+            return
+        }
+
+        val cleanMessage = message
+            .replace(Regex("[*#_`>]"), "")
+            .take(3500)
+
+        speaking = true
+        handler.removeCallbacks(speakGuard)
+        handler.postDelayed(speakGuard, 8000L + cleanMessage.length * 120L)
+
+        val result = tts?.speak(
+            cleanMessage,
+            TextToSpeech.QUEUE_FLUSH,
+            null,
+            "night-background-reply"
+        )
+
+        if (result == TextToSpeech.ERROR) {
+            handler.removeCallbacks(speakGuard)
+            speaking = false
+            scheduleListening()
+        }
+    }
+
+    // माइक छोड़ देता है ताकि Gboard की आवाज़ से टाइपिंग चल सके
+    private fun pauseVoice() {
+
+        if (!active) return
+
+        paused = true
+        listening = false
+        speaking = false
+
+        handler.removeCallbacksAndMessages(null)
+        unmuteBeep()
+
+        recognizer?.runCatching {
+            cancel()
+            destroy()
+        }
+
+        recognizer = null
+
+        tts?.runCatching { stop() }
+
+        getSystemService(NotificationManager::class.java).notify(
+            NOTIFICATION_ID,
+            makeNotification("रुका हुआ है, माइक खाली है")
+        )
+    }
+
+    private fun resumeVoice() {
+
+        if (!active) return
+
+        paused = false
+        retryDelay = 1000L
+
+        getSystemService(NotificationManager::class.java).notify(
+            NOTIFICATION_ID,
+            makeNotification("NIGHT तैयार है")
+        )
+
+        scheduleListening()
+    }
+
+    private fun stopVoiceService() {
+
+        paused = false
+
+        active = false
+        setRunning(false)
+        listening = false
+        speaking = false
+
+        handler.removeCallbacksAndMessages(null)
+        unmuteBeep()
+
+        recognizer?.runCatching {
+            cancel()
+            destroy()
+        }
+
+        recognizer = null
+
+        tts?.runCatching {
+            stop()
+        }
+
+        stopForeground(STOP_FOREGROUND_REMOVE)
+
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+
+        active = false
+        setRunning(false)
+
+        handler.removeCallbacksAndMessages(null)
+        unmuteBeep()
+
+        recognizer?.runCatching {
+            cancel()
+            destroy()
+        }
+
+        recognizer = null
+
+        tts?.runCatching {
+            stop()
+            shutdown()
+        }
+
+        tts = null
+
+        scope.cancel()
+
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? {
+        return null
+    }
+}
