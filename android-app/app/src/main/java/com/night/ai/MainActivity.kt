@@ -1,10 +1,13 @@
-package com.night.ai
+package com.nightai.app
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
@@ -23,8 +26,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Button
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,238 +33,353 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 
 class MainActivity : ComponentActivity() {
 
-    private var statusText by mutableStateOf("")
-    private var heardText by mutableStateOf("")
-    private var started by mutableStateOf(false)
+    internal var active by mutableStateOf(false)
+    internal var screen by mutableStateOf(0)
+    internal var chatTick by mutableStateOf(0)
+    internal var dataMsg by mutableStateOf("")
+    internal var settingsMsg by mutableStateOf("")
 
-    private lateinit var voiceManager: VoiceManager
-
-    private val micPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) {
-                voiceManager.startListening()
-            } else {
-                statusText = "माइक की अनुमति दो"
-            }
-        }
+    private val reqExport = 901
+    private val reqImport = 902
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        voiceManager = VoiceManager(
-            context = this,
-            onResult = { text -> heardText = text },
-            onStatus = { msg -> statusText = msg }
-        )
+        NightData.init(this)
+        NightBus.onLine = { chatTick++ }
 
         setContent {
-            NightHome(
-                started = started,
-                status = statusText,
-                heard = heardText,
-                onSingleTap = { startVoice() },
-                onSettings = {
-                    Toast.makeText(this, "Settings", Toast.LENGTH_SHORT).show()
-                },
-                onChat = {
-                    Toast.makeText(this, "Chat", Toast.LENGTH_SHORT).show()
-                }
-            )
+            Root()
         }
     }
 
-    private fun startVoice() {
-        started = true
-        val granted = ContextCompat.checkSelfPermission(
-            this, Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-
-        if (granted) {
-            voiceManager.startListening()
-        } else {
-            micPermission.launch(Manifest.permission.RECORD_AUDIO)
-        }
-    }
-
-    override fun onStop() {
-        super.onStop()
-        voiceManager.stopListening()
+    override fun onResume() {
+        super.onResume()
+        active = NightVoiceService.isRunning
     }
 
     override fun onDestroy() {
+        NightBus.onLine = null
         super.onDestroy()
-        voiceManager.stopListening()
     }
-}
 
-@Composable
-fun NightHome(
-    started: Boolean,
-    status: String,
-    heard: String,
-    onSingleTap: () -> Unit,
-    onSettings: () -> Unit,
-    onChat: () -> Unit
-) {
-    var showOptions by remember { mutableStateOf(false) }
+    private fun hasMic(): Boolean =
+        checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
 
-    val transition = rememberInfiniteTransition(label = "night")
+    // DATA EXPORT
 
-    val rotation by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(20000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "rotation"
-    )
+    internal fun startExport() {
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT)
+        i.addCategory(Intent.CATEGORY_OPENABLE)
+        i.type = "application/json"
+        i.putExtra(Intent.EXTRA_TITLE, "NIGHT-AI-data.json")
+        startActivityForResult(i, reqExport)
+    }
 
-    val colorShift by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(5000, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "colorShift"
-    )
+    // DATA IMPORT
 
-    val pulse by transition.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.05f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2000, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse"
-    )
+    internal fun startImport() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        i.addCategory(Intent.CATEGORY_OPENABLE)
+        i.type = "*/*"
+        startActivityForResult(i, reqImport)
+    }
 
-    val cyan = Color(0xFF29D3FF)
-    val violet = Color(0xFF5B3BF0)
-    val ringColor = lerp(cyan, violet, colorShift)
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF03050D)),
-        contentAlignment = Alignment.Center
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(
+        requestCode: Int,
+        resultCode: Int,
+        data: Intent?
     ) {
+        super.onActivityResult(requestCode, resultCode, data)
+
+        val uri = data?.data
+
+        if (resultCode != RESULT_OK || uri == null) return
+
+        try {
+            if (requestCode == reqExport) {
+
+                contentResolver.openOutputStream(uri)?.use {
+                    it.write(NightData.exportJson().toByteArray())
+                }
+
+                dataMsg = "डेटा फाइल में सेव हो गया।"
+
+            } else if (requestCode == reqImport) {
+
+                val text = contentResolver.openInputStream(uri)
+                    ?.use {
+                        it.readBytes().toString(Charsets.UTF_8)
+                    } ?: ""
+
+                dataMsg = if (NightData.importJson(text)) {
+                    "डेटा लोड हो गया।"
+                } else {
+                    "यह फाइल सही नहीं है।"
+                }
+
+                chatTick++
+            }
+
+        } catch (e: Exception) {
+            dataMsg = "कुछ गड़बड़ हुई, दोबारा कोशिश करो।"
+        }
+    }
+
+    // MAIN SCREENS
+
+    @Composable
+    private fun Root() {
+        when (screen) {
+            1 -> ChatScreen()
+            2 -> DataScreen()
+            3 -> SettingsScreen()
+            else -> HomeScreen()
+        }
+    }
+
+    // HOME SCREEN
+
+    @Composable
+    private fun HomeScreen() {
+
+        var menuOpen by remember {
+            mutableStateOf(false)
+        }
+
+        val permLauncher =
+            rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestMultiplePermissions()
+            ) {
+                if (hasMic()) {
+                    NightVoiceService.start(this@MainActivity)
+                    active = true
+                }
+            }
+
+        fun beginListening() {
+
+            if (active) return
+
+            if (hasMic()) {
+
+                NightVoiceService.start(this@MainActivity)
+                active = true
+
+            } else {
+
+                val perms = mutableListOf(
+                    Manifest.permission.RECORD_AUDIO,
+                    Manifest.permission.READ_CONTACTS,
+                    Manifest.permission.CALL_PHONE
+                )
+
+                if (Build.VERSION.SDK_INT >= 33) {
+                    perms.add(
+                        Manifest.permission.POST_NOTIFICATIONS
+                    )
+                }
+
+                permLauncher.launch(perms.toTypedArray())
+            }
+        }
+
+        BackHandler {
+
+            if (menuOpen) {
+
+                menuOpen = false
+
+            } else {
+
+                if (active) {
+                    NightVoiceService.stop(this@MainActivity)
+                    active = false
+                }
+
+                finish()
+            }
+        }
+
+        val infinite = rememberInfiniteTransition(
+            label = "night"
+        )
+
+        val angle by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                tween(9000, easing = LinearEasing),
+                RepeatMode.Restart
+            ),
+            label = "angle"
+        )
+
+        val hue by infinite.animateFloat(
+            initialValue = 170f,
+            targetValue = 290f,
+            animationSpec = infiniteRepeatable(
+                tween(6000, easing = LinearEasing),
+                RepeatMode.Reverse
+            ),
+            label = "hue"
+        )
+
+        val spin = if (active) angle else 0f
+
         Box(
             modifier = Modifier
-                .size(320.dp)
+                .fillMaxSize()
+                .background(Color(0xFF05070F))
                 .pointerInput(Unit) {
                     detectTapGestures(
-                        onTap = { onSingleTap() },
-                        onDoubleTap = { showOptions = !showOptions }
+
+                        onTap = {
+                            if (menuOpen) {
+                                menuOpen = false
+                            } else {
+                                beginListening()
+                            }
+                        },
+
+                        onDoubleTap = {
+                            menuOpen = !menuOpen
+                        }
                     )
                 },
             contentAlignment = Alignment.Center
         ) {
-            Canvas(
-                modifier = Modifier
-                    .size(320.dp)
-                    .rotate(if (started) rotation else 0f)
-            ) {
-                val c = Offset(size.width / 2, size.height / 2)
 
-                drawCircle(
-                    color = ringColor,
-                    radius = size.minDimension / 2 - 6.dp.toPx(),
-                    center = c,
-                    style = Stroke(
-                        width = 3.dp.toPx(),
-                        cap = StrokeCap.Round,
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(60f, 30f))
-                    )
-                )
-                drawCircle(
-                    color = lerp(violet, cyan, colorShift),
-                    radius = size.minDimension / 2 - 45.dp.toPx(),
-                    center = c,
-                    style = Stroke(
-                        width = 3.dp.toPx(),
-                        cap = StrokeCap.Round,
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(120f, 70f))
-                    )
-                )
-                drawCircle(
-                    color = ringColor,
-                    radius = size.minDimension / 2 - 85.dp.toPx(),
-                    center = c,
-                    style = Stroke(
-                        width = 2.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(20f, 14f))
-                    )
-                )
+            val main = if (active) {
+                Color.hsv(hue, 0.85f, 1f)
+            } else {
+                Color(0xFF3A4A66)
             }
 
-            Canvas(modifier = Modifier.size(320.dp)) {
-                val c = Offset(size.width / 2, size.height / 2)
-                drawCircle(
-                    color = ringColor.copy(alpha = 0.22f),
-                    radius = 62.dp.toPx() * pulse,
-                    center = c
-                )
-                drawCircle(
-                    color = ringColor,
-                    radius = 21.dp.toPx(),
-                    center = c
-                )
+            val second = if (active) {
+                Color.hsv((hue + 60f) % 360f, 0.8f, 1f)
+            } else {
+                Color(0xFF2A3550)
             }
-        }
 
-        if (started && (status.isNotEmpty() || heard.isNotEmpty())) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 90.dp, start = 24.dp, end = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                if (heard.isNotEmpty()) {
-                    Text(
-                        text = heard,
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        textAlign = TextAlign.Center
+            Canvas(Modifier.size(300.dp)) {
+
+                val r = size.minDimension / 2f
+
+                rotate(spin) {
+                    drawCircle(
+                        main,
+                        radius = r * 0.95f,
+                        style = Stroke(
+                            6f,
+                            pathEffect = PathEffect.dashPathEffect(
+                                floatArrayOf(60f, 24f)
+                            )
+                        )
                     )
                 }
-                if (status.isNotEmpty()) {
-                    Text(
-                        text = status,
-                        color = Color(0xFF8FA3B8),
-                        fontSize = 14.sp,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(top = 8.dp)
+
+                rotate(-spin * 1.6f) {
+                    drawCircle(
+                        second,
+                        radius = r * 0.75f,
+                        style = Stroke(
+                            4f,
+                            pathEffect = PathEffect.dashPathEffect(
+                                floatArrayOf(140f, 70f)
+                            )
+                        )
                     )
                 }
-            }
-        }
 
-        if (showOptions) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Button(onClick = onSettings) { Text("Settings") }
-                Button(onClick = onChat) { Text("Chat") }
+                rotate(spin * 2.2f) {
+                    drawCircle(
+                        main.copy(alpha = 0.8f),
+                        radius = r * 0.55f,
+                        style = Stroke(
+                            3f,
+                            pathEffect = PathEffect.dashPathEffect(
+                                floatArrayOf(18f, 18f)
+                            )
+                        )
+                    )
+                }
+
+                drawCircle(
+                    main.copy(alpha = 0.22f),
+                    radius = r * 0.30f
+                )
+
+                drawCircle(
+                    main,
+                    radius = r * 0.10f
+                )
+            }
+
+            // DOUBLE TAP OPTIONS
+
+            if (menuOpen) {
+
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 110.dp),
+
+                    horizontalArrangement =
+                        Arrangement.spacedBy(20.dp)
+                ) {
+
+                    // CHAT
+
+                    IconBtn(0) {
+
+                        if (NightVoiceService.isRunning) {
+                            NightVoiceService.stop(this@MainActivity)
+                            active = false
+                        }
+
+                        screen = 1
+                        menuOpen = false
+                    }
+
+                    // DATA
+
+                    IconBtn(1) {
+                        screen = 2
+                        menuOpen = false
+                    }
+
+                    // SETTINGS
+
+                    IconBtn(2) {
+                        screen = 3
+                        menuOpen = false
+                    }
+
+                    // STOP VOICE
+
+                    if (active) {
+
+                        IconBtn(3) {
+
+                            NightVoiceService.stop(this@MainActivity)
+
+                            active = false
+                            menuOpen = false
+                        }
+                    }
+                }
             }
         }
     }
