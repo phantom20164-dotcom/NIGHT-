@@ -747,4 +747,9 @@ class MainActivity : ComponentActivity() {
             }
 
             Btn("वापस") {
+                screen = 0
+            }
+        }
+    }
+}
                
