@@ -70,14 +70,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 
 class MainActivity : ComponentActivity() {
 
-    private var active by mutableStateOf(false)
-    private var screen by mutableStateOf(0)
-    private var chatTick by mutableStateOf(0)
-    private var dataMsg by mutableStateOf("")
-    private var settingsMsg by mutableStateOf("")
+    internal var active by mutableStateOf(false)
+    internal var screen by mutableStateOf(0)
+    internal var chatTick by mutableStateOf(0)
+    internal var dataMsg by mutableStateOf("")
+    internal var settingsMsg by mutableStateOf("")
 
-    private val reqExport = 901
-    private val reqImport = 902
+    internal val reqExport = 901
+    internal val reqImport = 902
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -100,13 +100,13 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun hasMic(): Boolean =
+    internal fun hasMic(): Boolean =
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED
 
     // DATA EXPORT
 
-    private fun startExport() {
+    internal fun startExport() {
         val i = Intent(Intent.ACTION_CREATE_DOCUMENT)
         i.addCategory(Intent.CATEGORY_OPENABLE)
         i.type = "application/json"
@@ -116,7 +116,7 @@ class MainActivity : ComponentActivity() {
 
     // DATA IMPORT
 
-    private fun startImport() {
+    internal fun startImport() {
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
         i.addCategory(Intent.CATEGORY_OPENABLE)
         i.type = "*/*"
@@ -747,4 +747,4 @@ class MainActivity : ComponentActivity() {
             }
 
             Btn("वापस") {
-                screen = 
+               
