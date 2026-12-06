@@ -41,6 +41,7 @@ class OfflineVoiceEngine(
     private var preferOffline = true
     private var offlineBroken = false
     private var errorStreak = 0
+    private var micBusyStreak = 0
     private var lastToast = 0L
     private var lastSys = ""
     private val api = NightApi(context)
@@ -239,7 +240,9 @@ class OfflineVoiceEngine(
     }
 
     private val listener = object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) {}
+        override fun onReadyForSpeech(params: Bundle?) {
+            micBusyStreak = 0
+        }
         override fun onBeginningOfSpeech() {}
         override fun onRmsChanged(rmsdB: Float) {}
         override fun onBufferReceived(buffer: ByteArray?) {}
@@ -249,6 +252,7 @@ class OfflineVoiceEngine(
 
         override fun onResults(results: Bundle?) {
             errorStreak = 0
+            micBusyStreak = 0
             val text = results
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 ?.firstOrNull()
@@ -272,11 +276,19 @@ class OfflineVoiceEngine(
                     recognizer = null
                     listenLater(400)
                 }
-                SpeechRecognizer.ERROR_AUDIO -> {
-                    toast("माइक किसी और ऐप के पास है। वॉइस टाइपिंग वाले ऐप बंद करो।")
-                    recognizer?.destroy()
+                SpeechRecognizer.ERROR_AUDIO,
+                SpeechRecognizer.ERROR_CLIENT,
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                    micBusyStreak++
+                    recognizer?.runCatching {
+                        cancel()
+                        destroy()
+                    }
                     recognizer = null
-                    listenLater(1500)
+                    if (micBusyStreak == 2 || micBusyStreak % 6 == 0) {
+                        toast("माइक Gboard या किसी वॉइस-टाइपिंग के पास है। Gboard बंद (Force stop) करो, मैं अपने आप दोबारा सुनने लगूँगा।")
+                    }
+                    listenLater((1500L * micBusyStreak).coerceAtMost(8000L))
                 }
                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER -> {
                     if (offlineBroken) {
@@ -290,11 +302,6 @@ class OfflineVoiceEngine(
                         }
                         listenLater(800)
                     }
-                }
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
-                    recognizer?.destroy()
-                    recognizer = null
-                    listenLater(700)
                 }
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> listenLater(200)
                 else -> listenLater(500)
@@ -525,13 +532,4 @@ class OfflineVoiceEngine(
         val match = pm.queryIntentActivities(query, 0).firstOrNull {
             it.loadLabel(pm).toString().lowercase().contains(key)
         }
-        val launch = match?.let { pm.getLaunchIntentForPackage(it.activityInfo.packageName) }
-        return if (launch != null) {
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(launch)
-            "ठीक है, खोल रहा हूँ।"
-        } else {
-            "मुझे \"$name\" नाम का ऐप नहीं मिला।"
-        }
-    }
-}
+        val launch = match?.let { pm.getLaunchIntentForPackage(it.activityInfo.packa
