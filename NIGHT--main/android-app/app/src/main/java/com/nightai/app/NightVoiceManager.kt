@@ -1,10 +1,7 @@
-
 package com.nightai.app
 
 import android.content.Context
-import android.content.Intent
 import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import java.util.Locale
@@ -24,15 +21,14 @@ class NightVoiceManager(
     @Volatile
     private var ttsReady = false
 
-    private var currentLanguageTag = "hi-IN"
-    private var listening = false
+    private var closed = false
 
     init {
         textToSpeech = TextToSpeech(appContext, this)
     }
 
     fun startListening(languageTag: String = "hi-IN") {
-        currentLanguageTag = languageTag
+        if (closed) return
 
         try {
             stopRecognizer()
@@ -47,47 +43,29 @@ class NightVoiceManager(
             }
 
             speechRecognizer = selection.recognizer
-
             speechRecognizer?.setRecognitionListener(this)
 
-            val intent = Intent(
-                RecognizerIntent.ACTION_RECOGNIZE_SPEECH
+            val intent = NightSpeechMode.createIntent(
+                appContext,
+                selection.mode
             ).apply {
                 putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                    android.speech.RecognizerIntent.EXTRA_LANGUAGE,
+                    languageTag
                 )
-
                 putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE,
-                    currentLanguageTag
+                    android.speech.RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE,
+                    languageTag
                 )
-
                 putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE,
-                    currentLanguageTag
-                )
-
-                putExtra(
-                    RecognizerIntent.EXTRA_PARTIAL_RESULTS,
+                    android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS,
                     true
-                )
-
-                putExtra(
-                    RecognizerIntent.EXTRA_MAX_RESULTS,
-                    3
-                )
-
-                putExtra(
-                    RecognizerIntent.EXTRA_PREFER_OFFLINE,
-                    selection.mode == NightSpeechMode.Mode.OFFLINE
                 )
             }
 
             speechRecognizer?.startListening(intent)
 
         } catch (exception: Exception) {
-            listening = false
             errorCallback(
                 exception.message ?: "आवाज़ सुनने में समस्या हुई।"
             )
@@ -109,12 +87,12 @@ class NightVoiceManager(
         message: String,
         languageTag: String = "hi-IN"
     ) {
-        if (message.isBlank()) return
+        if (closed || message.isBlank()) return
 
         val tts = textToSpeech
 
         if (tts == null || !ttsReady) {
-            errorCallback("Voice output अभी तैयार नहीं है।")
+            errorCallback("Voice Output अभी तैयार नहीं है।")
             return
         }
 
@@ -141,7 +119,7 @@ class NightVoiceManager(
 
         } catch (exception: Exception) {
             errorCallback(
-                exception.message ?: "Voice output में समस्या हुई।"
+                exception.message ?: "Voice Output में समस्या हुई।"
             )
         }
     }
@@ -154,6 +132,9 @@ class NightVoiceManager(
     }
 
     fun shutdown() {
+        if (closed) return
+
+        closed = true
         stopRecognizer()
 
         try {
@@ -174,20 +155,21 @@ class NightVoiceManager(
         }
 
         speechRecognizer = null
-        listening = false
     }
 
     override fun onInit(status: Int) {
         ttsReady = status == TextToSpeech.SUCCESS
 
-        if (!ttsReady) {
-            errorCallback("Text-to-Speech शुरू नहीं हो सका।")
+        if (!ttsReady && !closed) {
+            errorCallback(
+                "Text-to-Speech शुरू नहीं हो सका।"
+            )
         }
     }
 
-    override fun onReadyForSpeech(params: android.os.Bundle?) {
-        listening = true
-    }
+    override fun onReadyForSpeech(
+        params: android.os.Bundle?
+    ) {}
 
     override fun onBeginningOfSpeech() {}
 
@@ -195,37 +177,33 @@ class NightVoiceManager(
 
     override fun onBufferReceived(buffer: ByteArray?) {}
 
-    override fun onEndOfSpeech() {
-        listening = false
-    }
+    override fun onEndOfSpeech() {}
 
     override fun onError(error: Int) {
-        listening = false
-
         val message = when (error) {
             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                "माइक्रोफोन की अनुमति दें।"
+                "Microphone Permission दें।"
 
             SpeechRecognizer.ERROR_NETWORK,
             SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                "Online Speech Recognition के लिए इंटरनेट जाँचें।"
+                "Speech Network उपलब्ध नहीं है।"
 
             SpeechRecognizer.ERROR_NO_MATCH ->
                 "आवाज़ समझ नहीं आई। दोबारा बोलें।"
 
             SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                "कोई आवाज़ नहीं मिली। दोबारा कोशिश करें।"
+                "कोई आवाज़ नहीं मिली।"
 
             else ->
-                "Speech Recognition में समस्या हुई। कोड: $error"
+                "Speech Recognition Error: $error"
         }
 
         errorCallback(message)
     }
 
-    override fun onResults(results: android.os.Bundle?) {
-        listening = false
-
+    override fun onResults(
+        results: android.os.Bundle?
+    ) {
         val matches = results?.getStringArrayList(
             SpeechRecognizer.RESULTS_RECOGNITION
         )
@@ -235,7 +213,7 @@ class NightVoiceManager(
         if (!recognizedText.isNullOrBlank()) {
             onSpeechResult(recognizedText)
         } else {
-            errorCallback("आवाज़ से कोई टेक्स्ट नहीं मिला।")
+            errorCallback("आवाज़ से कोई Text नहीं मिला।")
         }
     }
 
