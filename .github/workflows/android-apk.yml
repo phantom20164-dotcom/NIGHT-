@@ -1,33 +1,52 @@
+
 name: Build NIGHT AI APK
 
 on:
   workflow_dispatch:
   push:
-    paths:
-      - "android-app/**"
-      - ".github/workflows/android-apk.yml"
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - name: Checkout repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
-      - name: Set up Java 17
+
+      - name: Check Android Project
+        run: |
+          if [ ! -f "android-app/settings.gradle.kts" ]; then
+            echo "ERROR: android-app/settings.gradle.kts not found"
+            exit 1
+          fi
+
+          if [ ! -f "android-app/app/build.gradle.kts" ]; then
+            echo "ERROR: Android app build file not found"
+            exit 1
+          fi
+
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
-      - name: Set up Gradle
+
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Build debug APK
+
+      - name: Build NIGHT AI APK
         working-directory: android-app
-        run: gradle --no-daemon assembleDebug
-      - name: Upload APK artifact
+        run: gradle --no-daemon clean assembleDebug
+
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: NIGHT-AI-debug-APK
+          name: NIGHT-AI-APK
           path: android-app/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          
