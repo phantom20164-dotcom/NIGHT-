@@ -532,4 +532,22 @@ class OfflineVoiceEngine(
         val match = pm.queryIntentActivities(query, 0).firstOrNull {
             it.loadLabel(pm).toString().lowercase().contains(key)
         }
-        val launch = match?.let { pm.getLaunchIntentForPackage(it.activityInfo.packa
+        
+        val launchIntent = match?.let { info ->
+            pm.getLaunchIntentForPackage(info.activityInfo.packageName)
+        }
+
+        if (launchIntent == null) {
+            return "मुझे $name नाम का ऐप नहीं मिला।"
+        }
+
+        return try {
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(launchIntent)
+            "$name खोल रहा हूँ।"
+        } catch (e: Exception) {
+            "ऐप नहीं खुल पाया।"
+        }
+    }
+}
+
