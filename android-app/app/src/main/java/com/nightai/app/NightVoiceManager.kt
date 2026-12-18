@@ -1,4 +1,3 @@
-
 package com.nightai.app
 
 import android.content.Context
@@ -28,7 +27,8 @@ class NightVoiceManager(
         textToSpeech = TextToSpeech(appContext, this)
 
         if (SpeechRecognizer.isRecognitionAvailable(appContext)) {
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(appContext)
+            speechRecognizer =
+                SpeechRecognizer.createSpeechRecognizer(appContext)
             speechRecognizer?.setRecognitionListener(this)
         } else {
             onError("इस डिवाइस पर Speech Recognition उपलब्ध नहीं है।")
@@ -43,19 +43,29 @@ class NightVoiceManager(
             return
         }
 
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        val intent = Intent(
+            RecognizerIntent.ACTION_RECOGNIZE_SPEECH
+        ).apply {
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
             )
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE,
+                languageTag
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_PARTIAL_RESULTS,
+                true
+            )
         }
 
         try {
             recognizer.startListening(intent)
         } catch (exception: Exception) {
-            onError(exception.message ?: "आवाज़ सुनने में समस्या हुई।")
+            onError(
+                exception.message ?: "आवाज़ सुनने में समस्या हुई।"
+            )
         }
     }
 
@@ -81,11 +91,11 @@ class NightVoiceManager(
         }
 
         val locale = Locale.forLanguageTag(languageTag)
-        val languageResult = tts.setLanguage(locale)
+        val result = tts.setLanguage(locale)
 
         if (
-            languageResult == TextToSpeech.LANG_MISSING_DATA ||
-            languageResult == TextToSpeech.LANG_NOT_SUPPORTED
+            result == TextToSpeech.LANG_MISSING_DATA ||
+            result == TextToSpeech.LANG_NOT_SUPPORTED
         ) {
             onError("चुनी गई भाषा का Voice Data उपलब्ध नहीं है।")
             return
@@ -123,13 +133,9 @@ class NightVoiceManager(
     }
 
     override fun onReadyForSpeech(params: Bundle?) {}
-
     override fun onBeginningOfSpeech() {}
-
     override fun onRmsChanged(rmsdB: Float) {}
-
     override fun onBufferReceived(buffer: ByteArray?) {}
-
     override fun onEndOfSpeech() {}
 
     override fun onError(error: Int) {
@@ -151,6 +157,5 @@ class NightVoiceManager(
     }
 
     override fun onPartialResults(partialResults: Bundle?) {}
-
     override fun onEvent(eventType: Int, params: Bundle?) {}
 }
