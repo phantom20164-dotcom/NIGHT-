@@ -1,11 +1,17 @@
+
 package com.nightai.app
 
 import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Conversation
+import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
-import com.google.ai.edge.litertlm.Conversation
 import java.io.File
 
+/**
+ * On-device LiteRT-LM runtime for NIGHT AI.
+ * Uses CPU backend.
+ */
 class NightLiteRtModelRuntime : NightLocalModelRuntime {
 
     @Volatile
@@ -22,7 +28,7 @@ class NightLiteRtModelRuntime : NightLocalModelRuntime {
         if (!modelFile.exists() ||
             !modelFile.isFile ||
             modelFile.length() <= 0L ||
-            !modelFile.extension.equals("litertlm", true)
+            !modelFile.extension.equals("litertlm", ignoreCase = true)
         ) {
             return false
         }
@@ -71,13 +77,28 @@ class NightLiteRtModelRuntime : NightLocalModelRuntime {
             "Prompt cannot be empty."
         }
 
-        val activeConversation = conversation
+        val activeEngine = engine
             ?: throw IllegalStateException(
-                "Offline model is not initialized."
+                "Offline AI engine is not initialized."
             )
 
-        val response =
-            activeConversation.sendMessage(prompt.trim())
+        val activeConversation = conversation
+            ?: throw IllegalStateException(
+                "Offline AI conversation is not initialized."
+            )
+
+        if (!activeEngine.isInitialized()) {
+            throw IllegalStateException(
+                "Offline AI engine is not ready."
+            )
+        }
+
+        val safeMaxTokens = maxTokens.coerceIn(1, 2048)
+
+        val response = activeConversation.sendMessage(
+            prompt.trim(),
+            maxOutputToken = safeMaxTokens
+        )
 
         return response.text.trim()
     }
@@ -101,7 +122,7 @@ class NightLiteRtModelRuntime : NightLocalModelRuntime {
     }
 
     fun isLoaded(): Boolean {
-        return engine != null && conversation != null
+        return engine?.isInitialized() == true &&
+            conversation != null
     }
 }
-
