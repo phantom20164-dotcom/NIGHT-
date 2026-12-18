@@ -35,7 +35,7 @@ class NightModuleController(context: Context) {
         OfflineTaskManager(appContext)
 
     val personality =
-        NightPersonality(appContext)
+        NightPersonality()
 
     val emotionEngine =
         NightEmotionEngine()
