@@ -1,4 +1,3 @@
-
 package com.nightai.app
 
 import com.google.ai.edge.litertlm.Backend
@@ -20,13 +19,10 @@ class NightLiteRtModelRuntime : NightLocalModelRuntime {
 
         val modelFile = File(modelPath)
 
-        if (!modelFile.exists() ||
-            !modelFile.isFile ||
+        if (!modelFile.isFile ||
             modelFile.length() <= 0L ||
             !modelFile.extension.equals("litertlm", true)
-        ) {
-            return false
-        }
+        ) return false
 
         var newEngine: Engine? = null
         var newConversation: Conversation? = null
@@ -44,9 +40,9 @@ class NightLiteRtModelRuntime : NightLocalModelRuntime {
 
             engine = newEngine
             conversation = newConversation
-
             true
-        } catch (_: Exception) {
+
+        } catch (e: Exception) {
             try { newConversation?.close() } catch (_: Exception) {}
             try { newEngine?.close() } catch (_: Exception) {}
 
@@ -60,19 +56,15 @@ class NightLiteRtModelRuntime : NightLocalModelRuntime {
         prompt: String,
         maxTokens: Int
     ): String {
-        require(prompt.isNotBlank()) {
-            "Prompt cannot be empty."
-        }
+        require(prompt.isNotBlank())
 
         val activeEngine = engine
-            ?: throw IllegalStateException("Engine not initialized.")
+            ?: error("Offline Engine initialized नहीं है।")
 
         val activeConversation = conversation
-            ?: throw IllegalStateException("Conversation not initialized.")
+            ?: error("Offline Conversation initialized नहीं है।")
 
-        check(activeEngine.isInitialized()) {
-            "Offline AI engine is not ready."
-        }
+        check(activeEngine.isInitialized())
 
         val response = activeConversation.sendMessage(
             prompt.trim(),
@@ -89,19 +81,10 @@ class NightLiteRtModelRuntime : NightLocalModelRuntime {
         conversation = null
         engine = null
 
-        try {
-            oldConversation?.close()
-        } catch (_: Exception) {
-        }
-
-        try {
-            oldEngine?.close()
-        } catch (_: Exception) {
-        }
+        try { oldConversation?.close() } catch (_: Exception) {}
+        try { oldEngine?.close() } catch (_: Exception) {}
     }
 
-    fun isLoaded(): Boolean {
-        return engine?.isInitialized() == true &&
-            conversation != null
-    }
+    fun isLoaded(): Boolean =
+        engine?.isInitialized() == true && conversation != null
 }
