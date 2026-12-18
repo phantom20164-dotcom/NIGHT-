@@ -43,6 +43,9 @@ class NightOfflineEngine(
     private var engineStatus =
         NightOfflineEngineStatus.NOT_READY
 
+    @Volatile
+    private var initializedModelPath: String? = null
+
     suspend fun initialize(
         modelFileName: String
     ): NightOfflineEngineStatus {
@@ -55,7 +58,11 @@ class NightOfflineEngine(
                     modelManager.getModelInfo(modelFileName)
 
                 if (model == null ||
-                    model.status != NightModelStatus.AVAILABLE
+                    model.status != NightModelStatus.AVAILABLE ||
+                    !model.filePath.endsWith(
+                        ".litertlm",
+                        ignoreCase = true
+                    )
                 ) {
                     engineStatus =
                         NightOfflineEngineStatus.MODEL_MISSING
@@ -66,16 +73,17 @@ class NightOfflineEngine(
                 val initialized =
                     runtime.initialize(model.filePath)
 
-                engineStatus =
-                    if (initialized) {
-                        NightOfflineEngineStatus.READY
-                    } else {
-                        NightOfflineEngineStatus.ERROR
-                    }
+                if (initialized) {
+                    initializedModelPath = model.filePath
+                    engineStatus = NightOfflineEngineStatus.READY
+                } else {
+                    engineStatus = NightOfflineEngineStatus.ERROR
+                }
 
                 engineStatus
 
             } catch (_: Exception) {
+                initializedModelPath = null
                 engineStatus = NightOfflineEngineStatus.ERROR
                 engineStatus
             }
@@ -127,8 +135,7 @@ class NightOfflineEngine(
                 NightOfflineResult(
                     false,
                     "",
-                    exception.message
-                        ?: "Offline generation failed."
+                    exception.message ?: "Offline generation failed."
                 )
             }
         }
@@ -139,8 +146,7 @@ class NightOfflineEngine(
     }
 
     fun isReady(): Boolean {
-        return engineStatus ==
-            NightOfflineEngineStatus.READY
+        return engineStatus == NightOfflineEngineStatus.READY
     }
 
     suspend fun shutdown() {
@@ -149,8 +155,8 @@ class NightOfflineEngine(
                 runtime.close()
             } catch (_: Exception) {
             } finally {
-                engineStatus =
-                    NightOfflineEngineStatus.NOT_READY
+                initializedModelPath = null
+                engineStatus = NightOfflineEngineStatus.NOT_READY
             }
         }
     }
