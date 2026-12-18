@@ -1,4 +1,3 @@
-
 package com.nightai.app
 
 import android.content.Context
@@ -13,18 +12,11 @@ data class NightChatReply(
     val source: NightChatSource
 )
 
-/**
- * Central coordinator for NIGHT AI text chat.
- * Keeps online and offline chat logic outside MainActivity.
- */
 class NightChatCoordinator(context: Context) {
 
     private val appContext = context.applicationContext
-
     private val onlineApi = NightApi(appContext)
-
-    private val offlineAssistant =
-        OfflineAssistant(appContext)
+    private val offlineAssistant = OfflineAssistant(appContext)
 
     suspend fun sendMessage(message: String): NightChatReply {
 
@@ -34,11 +26,13 @@ class NightChatCoordinator(context: Context) {
             "Message cannot be empty."
         }
 
-        // Try online AI first when server settings are available.
         if (Config.isReady(appContext)) {
-
             try {
-                val history = NightData.getLog(12)
+                // Current user message is already saved in NightData.
+                // Exclude it to avoid sending it twice.
+                val history = NightData.getLog(13)
+                    .dropLast(1)
+                    .takeLast(12)
                     .mapNotNull { (who, text) ->
                         when (who) {
                             "u" -> "user" to text
@@ -58,17 +52,15 @@ class NightChatCoordinator(context: Context) {
                         source = NightChatSource.ONLINE
                     )
                 }
-
             } catch (_: Exception) {
-                // Online failed. Continue with offline fallback.
+                // Continue with offline fallback.
             }
         }
 
-        // Offline fallback.
         val offlineReply = try {
             offlineAssistant.reply(input)
         } catch (_: Exception) {
-            "माफ़ कीजिए, अभी Online और Offline दोनों से जवाब नहीं मिल पाया।"
+            "माफ़ कीजिए, अभी जवाब तैयार नहीं हो पाया।"
         }
 
         return NightChatReply(
@@ -77,3 +69,4 @@ class NightChatCoordinator(context: Context) {
         )
     }
 }
+
