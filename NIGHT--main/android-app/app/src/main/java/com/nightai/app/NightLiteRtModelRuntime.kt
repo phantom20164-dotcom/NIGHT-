@@ -2,16 +2,11 @@
 package com.nightai.app
 
 import com.google.ai.edge.litertlm.Backend
-import com.google.ai.edge.litertlm.Conversation
-import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.Conversation
 import java.io.File
 
-/**
- * On-device LiteRT-LM runtime for NIGHT AI.
- * Uses CPU backend.
- */
 class NightLiteRtModelRuntime : NightLocalModelRuntime {
 
     @Volatile
@@ -28,7 +23,7 @@ class NightLiteRtModelRuntime : NightLocalModelRuntime {
         if (!modelFile.exists() ||
             !modelFile.isFile ||
             modelFile.length() <= 0L ||
-            !modelFile.extension.equals("litertlm", ignoreCase = true)
+            !modelFile.extension.equals("litertlm", true)
         ) {
             return false
         }
@@ -64,7 +59,6 @@ class NightLiteRtModelRuntime : NightLocalModelRuntime {
 
             engine = null
             conversation = null
-
             false
         }
     }
@@ -77,47 +71,32 @@ class NightLiteRtModelRuntime : NightLocalModelRuntime {
             "Prompt cannot be empty."
         }
 
-        val activeEngine = engine
-            ?: throw IllegalStateException(
-                "Offline AI engine is not initialized."
-            )
-
         val activeConversation = conversation
             ?: throw IllegalStateException(
-                "Offline AI conversation is not initialized."
+                "NIGHT Offline Model is not initialized."
             )
-
-        if (!activeEngine.isInitialized()) {
-            throw IllegalStateException(
-                "Offline AI engine is not ready."
-            )
-        }
-
-        val safeMaxTokens = maxTokens.coerceIn(1, 2048)
 
         val response = activeConversation.sendMessage(
             prompt.trim(),
-            maxOutputToken = safeMaxTokens
+            maxOutputToken = maxTokens.coerceAtLeast(1)
         )
 
-        return response.text.trim()
+        return response.toString().trim()
     }
 
     override suspend fun close() {
-        val oldConversation = conversation
-        val oldEngine = engine
-
-        conversation = null
-        engine = null
-
         try {
-            oldConversation?.close()
+            conversation?.close()
         } catch (_: Exception) {
+        } finally {
+            conversation = null
         }
 
         try {
-            oldEngine?.close()
+            engine?.close()
         } catch (_: Exception) {
+        } finally {
+            engine = null
         }
     }
 
