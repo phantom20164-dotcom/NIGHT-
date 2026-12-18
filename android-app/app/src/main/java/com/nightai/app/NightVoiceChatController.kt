@@ -1,3 +1,4 @@
+
 package com.nightai.app
 
 import android.content.Context
@@ -19,26 +20,36 @@ class NightVoiceChatController(
         SupervisorJob() + Dispatchers.Main
     )
 
+    private var voiceLanguageTag = "hi-IN"
+    private var isClosed = false
+
     private val voiceManager = NightVoiceManager(
         context = context,
         onSpeechResult = { recognizedText ->
             handleRecognizedText(recognizedText)
         },
         onError = { error ->
-            onVoiceError(error)
+            if (!isClosed) {
+                onVoiceError(error)
+            }
         }
     )
 
     fun startVoiceChat(languageTag: String = "hi-IN") {
+        if (isClosed) return
+
+        voiceLanguageTag = languageTag
         voiceManager.startListening(languageTag)
     }
 
     fun stopListening() {
-        voiceManager.stopListening()
+        if (!isClosed) {
+            voiceManager.stopListening()
+        }
     }
 
     private fun handleRecognizedText(text: String) {
-        if (text.isBlank()) return
+        if (isClosed || text.isBlank()) return
 
         onUserText(text)
 
@@ -46,30 +57,44 @@ class NightVoiceChatController(
             try {
                 val response = aiController.ask(text)
 
+                if (isClosed) return@launch
+
                 onAIResponse(response)
 
                 if (response.content.isNotBlank()) {
-                    voiceManager.speak(response.content)
+                    voiceManager.speak(
+                        message = response.content,
+                        languageTag = voiceLanguageTag
+                    )
                 }
             } catch (exception: Exception) {
-                onVoiceError(
-                    exception.message ?: "Voice chat में समस्या हुई।"
-                )
+                if (!isClosed) {
+                    onVoiceError(
+                        exception.message
+                            ?: "Voice chat में समस्या हुई।"
+                    )
+                }
             }
         }
     }
 
     fun stopSpeaking() {
-        voiceManager.stopSpeaking()
+        if (!isClosed) {
+            voiceManager.stopSpeaking()
+        }
     }
 
     fun cancelListening() {
-        voiceManager.cancelListening()
+        if (!isClosed) {
+            voiceManager.cancelListening()
+        }
     }
 
     fun shutdown() {
+        if (isClosed) return
+
+        isClosed = true
         voiceManager.shutdown()
         scope.cancel()
     }
 }
-
