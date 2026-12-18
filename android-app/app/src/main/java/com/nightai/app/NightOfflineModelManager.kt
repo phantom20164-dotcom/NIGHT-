@@ -1,4 +1,3 @@
-
 package com.nightai.app
 
 import android.content.Context
@@ -52,7 +51,9 @@ class NightOfflineModelManager(context: Context) {
     }
 
     fun getModelInfo(fileName: String): NightModelInfo? {
-        val safeName = safeFileName(fileName) ?: return null
+        val safeName = safeFileName(fileName)
+            ?: return null
+
         val file = File(modelDirectory, safeName)
 
         if (!file.exists() || !file.isFile) {
@@ -81,9 +82,9 @@ class NightOfflineModelManager(context: Context) {
             return NightModelStatus.INVALID
         }
 
-        val extension = file.extension.lowercase()
-
-        return if (extension in supportedExtensions) {
+        return if (
+            file.extension.equals("litertlm", ignoreCase = true)
+        ) {
             NightModelStatus.AVAILABLE
         } else {
             NightModelStatus.INVALID
@@ -97,11 +98,17 @@ class NightOfflineModelManager(context: Context) {
     }
 
     fun getTotalModelStorage(): Long {
-        return listModels().sumOf { it.sizeBytes }
+        return listModels()
+            .filter {
+                it.status == NightModelStatus.AVAILABLE
+            }
+            .sumOf { it.sizeBytes }
     }
 
     fun deleteModel(fileName: String): Boolean {
-        val safeName = safeFileName(fileName) ?: return false
+        val safeName = safeFileName(fileName)
+            ?: return false
+
         val file = File(modelDirectory, safeName)
 
         return file.exists() &&
@@ -130,13 +137,5 @@ class NightOfflineModelManager(context: Context) {
 
         return cleaned
     }
-
-    companion object {
-        private val supportedExtensions = setOf(
-            "gguf",
-            "tflite",
-            "litertlm",
-            "onnx"
-        )
-    }
 }
+
