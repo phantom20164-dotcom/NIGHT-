@@ -43,6 +43,7 @@ class NightOfflineEngine(
     private var engineStatus =
         NightOfflineEngineStatus.NOT_READY
 
+    @Volatile
     private var initializedModelPath: String? = null
 
     suspend fun initialize(
@@ -50,14 +51,20 @@ class NightOfflineEngine(
     ): NightOfflineEngineStatus {
 
         engineStatus = NightOfflineEngineStatus.INITIALIZING
+        initializedModelPath = null
 
         return withContext(Dispatchers.IO) {
             try {
                 val model =
                     modelManager.getModelInfo(modelFileName)
 
-                if (model == null ||
-                    model.status != NightModelStatus.AVAILABLE
+                if (
+                    model == null ||
+                    model.status != NightModelStatus.AVAILABLE ||
+                    !model.filePath.endsWith(
+                        ".litertlm",
+                        ignoreCase = true
+                    )
                 ) {
                     engineStatus =
                         NightOfflineEngineStatus.MODEL_MISSING
@@ -77,7 +84,8 @@ class NightOfflineEngine(
 
                 engineStatus
 
-            } catch (exception: Exception) {
+            } catch (_: Exception) {
+                initializedModelPath = null
                 engineStatus = NightOfflineEngineStatus.ERROR
                 engineStatus
             }
@@ -86,51 +94,51 @@ class NightOfflineEngine(
 
     suspend fun generateResponse(
         prompt: String,
-        maxTokens: Int = 256
+        maxTokens: Int = 512
     ): NightOfflineResult {
 
-        if (engineStatus != NightOfflineEngineStatus.READY) {
+        if (!isReady()) {
             return NightOfflineResult(
-                success = false,
-                response = "",
-                error = "Offline AI model is not ready. Please load a model."
+                false,
+                "",
+                "Offline AI engine is not ready."
             )
         }
 
         if (prompt.isBlank()) {
             return NightOfflineResult(
-                success = false,
-                response = "",
-                error = "Please enter a message."
+                false,
+                "",
+                "Prompt cannot be empty."
             )
         }
 
         return withContext(Dispatchers.IO) {
             try {
                 val output = runtime.generate(
-                    prompt = prompt.trim(),
-                    maxTokens = maxTokens.coerceIn(1, 512)
+                    prompt.trim(),
+                    maxTokens.coerceIn(1, 2048)
                 )
 
                 if (output.isBlank()) {
                     NightOfflineResult(
-                        success = false,
-                        response = "",
-                        error = "The local model returned an empty response."
+                        false,
+                        "",
+                        "The local model returned an empty response."
                     )
                 } else {
                     NightOfflineResult(
-                        success = true,
-                        response = output.trim()
+                        true,
+                        output.trim()
                     )
                 }
 
             } catch (exception: Exception) {
                 NightOfflineResult(
-                    success = false,
-                    response = "",
-                    error = exception.message
-                        ?: "Offline response generation failed."
+                    false,
+                    "",
+                    exception.message
+                        ?: "Offline generation failed."
                 )
             }
         }
@@ -153,10 +161,10 @@ class NightOfflineEngine(
             try {
                 runtime.close()
             } catch (_: Exception) {
-                // Runtime cleanup
             } finally {
                 initializedModelPath = null
-                engineStatus = NightOfflineEngineStatus.NOT_READY
+                engineStatus =
+                    NightOfflineEngineStatus.NOT_READY
             }
         }
     }
