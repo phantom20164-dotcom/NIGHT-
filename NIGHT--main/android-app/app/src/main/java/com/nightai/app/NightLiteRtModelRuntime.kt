@@ -6,10 +6,6 @@ import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Conversation
 import java.io.File
 
-/**
- * NIGHT AI on-device LiteRT-LM runtime.
- * Runs the local model without requiring an internet connection.
- */
 class NightLiteRtModelRuntime : NightLocalModelRuntime {
 
     @Volatile
@@ -26,7 +22,7 @@ class NightLiteRtModelRuntime : NightLocalModelRuntime {
         if (!modelFile.exists() ||
             !modelFile.isFile ||
             modelFile.length() <= 0L ||
-            !modelFile.extension.equals("litertlm", ignoreCase = true)
+            !modelFile.extension.equals("litertlm", true)
         ) {
             return false
         }
@@ -49,7 +45,7 @@ class NightLiteRtModelRuntime : NightLocalModelRuntime {
             conversation = newConversation
 
             true
-        } catch (exception: Exception) {
+        } catch (_: Exception) {
             try {
                 newConversation?.close()
             } catch (_: Exception) {
@@ -80,9 +76,8 @@ class NightLiteRtModelRuntime : NightLocalModelRuntime {
                 "Offline model is not initialized."
             )
 
-        // LiteRT-LM's synchronous call runs on the IO dispatcher
-        // through NightOfflineEngine.
-        val response = activeConversation.sendMessage(prompt.trim())
+        val response =
+            activeConversation.sendMessage(prompt.trim())
 
         return response.text.trim()
     }
