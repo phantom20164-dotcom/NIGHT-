@@ -30,6 +30,7 @@ class NightOnlineEngine(
             val baseUrl = Config.serverUrl(context)
                 .trim()
                 .trimEnd('/')
+                .ifBlank { ServerPrefs.DEFAULT_URL }
 
             return NightOnlineEngine(
                 NightOnlineConfig(
@@ -41,7 +42,8 @@ class NightOnlineEngine(
     }
 
     suspend fun sendPrompt(
-        prompt: String
+        prompt: String,
+        history: List<Pair<String, String>> = emptyList()
     ): NightOnlineResult = withContext(Dispatchers.IO) {
 
         if (prompt.isBlank()) {
@@ -83,12 +85,22 @@ class NightOnlineEngine(
                 )
             }
 
+            val messages = JSONArray()
+
+            history.takeLast(12).forEach { (role, content) ->
+                messages.put(
+                    JSONObject()
+                        .put("role", role)
+                        .put("content", content)
+                )
+            }
+
             val body = JSONObject()
                 .put("message", prompt.trim())
-                .put("history", JSONArray())
+                .put("history", messages)
 
-            connection.outputStream.use { output ->
-                output.write(body.toString().toByteArray(Charsets.UTF_8))
+            connection.outputStream.use {
+                it.write(body.toString().toByteArray(Charsets.UTF_8))
             }
 
             val status = connection.responseCode
@@ -99,12 +111,12 @@ class NightOnlineEngine(
                 connection.errorStream
             }
 
-            val responseText = stream?.bufferedReader()?.use {
+            val raw = stream?.bufferedReader()?.use {
                 it.readText()
             }.orEmpty()
 
             val json = runCatching {
-                JSONObject(responseText)
+                JSONObject(raw)
             }.getOrNull()
 
             if (status !in 200..299) {
@@ -117,7 +129,9 @@ class NightOnlineEngine(
                 )
             }
 
-            val answer = json?.optString("reply").orEmpty().trim()
+            val answer = json?.optString("reply")
+                .orEmpty()
+                .trim()
 
             if (answer.isBlank()) {
                 NightOnlineResult(
