@@ -1,3 +1,4 @@
+
 package com.nightai.app
 
 import android.Manifest
@@ -48,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardOptions
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -272,7 +275,6 @@ class MainActivity : ComponentActivity() {
                 .background(Color(0xFF05070F))
                 .pointerInput(Unit) {
                     detectTapGestures(
-
                         onTap = {
                             if (menuOpen) {
                                 menuOpen = false
@@ -280,7 +282,6 @@ class MainActivity : ComponentActivity() {
                                 beginListening()
                             }
                         },
-
                         onDoubleTap = {
                             menuOpen = !menuOpen
                         }
@@ -363,46 +364,32 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 110.dp),
-
                     horizontalArrangement =
                         Arrangement.spacedBy(20.dp)
                 ) {
 
-                    // CHAT
-
                     IconBtn(0) {
-
                         if (NightVoiceService.isRunning) {
                             NightVoiceService.stop(this@MainActivity)
                             active = false
                         }
-
                         screen = 1
                         menuOpen = false
                     }
-
-                    // DATA
 
                     IconBtn(1) {
                         screen = 2
                         menuOpen = false
                     }
 
-                    // SETTINGS
-
                     IconBtn(2) {
                         screen = 3
                         menuOpen = false
                     }
 
-                    // STOP VOICE
-
                     if (active) {
-
                         IconBtn(3) {
-
                             NightVoiceService.stop(this@MainActivity)
-
                             active = false
                             menuOpen = false
                         }
@@ -411,7 +398,7 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-
+    
     // CHAT SCREEN
 
     @Composable
@@ -424,58 +411,52 @@ class MainActivity : ComponentActivity() {
         var draft by remember {
             mutableStateOf("")
         }
+        var loading by remember {
+            mutableStateOf(false)
+        }
+
+        val scope = rememberCoroutineScope()
+        val coordinator = remember {
+            NightChatCoordinator(applicationContext)
+        }
 
         val tick = chatTick
-
         val log = remember(tick) {
             NightData.getLog(150)
         }
-
         val scroll = rememberScrollState()
 
-        val assistant = remember {
-            OfflineAssistant(applicationContext)
-        }
-
         fun sendMessage() {
-
             val message = draft.trim()
-
-            if (message.isBlank()) return
-
-            // STOP MICROPHONE DURING CHAT
+            if (message.isBlank() || loading) return
 
             if (NightVoiceService.isRunning) {
-
                 NightVoiceService.stop(this@MainActivity)
                 active = false
             }
 
-            // SAVE USER MESSAGE
-
             NightData.addLog("u", message)
-
             draft = ""
-
-            // OFFLINE AI REPLY
-
-            val answer = try {
-
-                assistant.reply(message)
-
-            } catch (_: Exception) {
-
-                "माफ़ कीजिए, अभी जवाब तैयार नहीं हो पाया। फिर कोशिश करें।"
-            }
-
-            // SAVE NIGHT REPLY
-
-            NightData.addLog("n", answer)
-
+            loading = true
             chatTick++
+
+            scope.launch {
+                try {
+                    val result = coordinator.sendMessage(message)
+                    NightData.addLog("n", result.message)
+                } catch (_: Exception) {
+                    NightData.addLog(
+                        "n",
+                        "माफ़ कीजिए, अभी जवाब तैयार नहीं हो पाया। फिर कोशिश करें।"
+                    )
+                } finally {
+                    loading = false
+                    chatTick++
+                }
+            }
         }
 
-        LaunchedEffect(log.size, tick) {
+        LaunchedEffect(log.size, tick, loading) {
             scroll.animateScrollTo(Int.MAX_VALUE)
         }
 
@@ -488,25 +469,17 @@ class MainActivity : ComponentActivity() {
         ) {
 
             Title("बातचीत")
-
             Spacer(Modifier.height(12.dp))
-
-            // CHAT HISTORY
 
             Column(
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(scroll),
-
-                verticalArrangement =
-                    Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-
                 log.forEach { (who, text) ->
-
                     when (who) {
-
                         "u" -> BasicText(
                             "तुम: $text",
                             style = TextStyle(
@@ -514,7 +487,6 @@ class MainActivity : ComponentActivity() {
                                 fontSize = 15.sp
                             )
                         )
-
                         "n" -> BasicText(
                             "NIGHT: $text",
                             style = TextStyle(
@@ -522,7 +494,6 @@ class MainActivity : ComponentActivity() {
                                 fontSize = 15.sp
                             )
                         )
-
                         else -> BasicText(
                             "• $text",
                             style = TextStyle(
@@ -532,29 +503,24 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 }
+
+                if (loading) {
+                    Text(
+                        "NIGHT जवाब तैयार कर रहा है...",
+                        color = Color(0xFF00E5FF)
+                    )
+                }
             }
 
             Spacer(Modifier.height(10.dp))
 
-            // MESSAGE INPUT
-
             OutlinedTextField(
                 value = draft,
-
-                onValueChange = {
-                    draft = it
-                },
-
+                onValueChange = { draft = it },
                 modifier = Modifier.fillMaxWidth(),
-
-                label = {
-                    Text("NIGHT से बात करें…")
-                },
-
+                label = { Text("NIGHT से बात करें…") },
                 singleLine = false,
-
                 maxLines = 4,
-
                 keyboardOptions = KeyboardOptions(
                     imeAction = ImeAction.Send
                 )
@@ -564,35 +530,19 @@ class MainActivity : ComponentActivity() {
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-
-                horizontalArrangement =
-                    Arrangement.spacedBy(10.dp),
-
-                verticalAlignment =
-                    Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-
-                // SEND BUTTON
-
                 Button(
-                    onClick = {
-                        sendMessage()
-                    },
-
+                    onClick = { sendMessage() },
                     modifier = Modifier.weight(1f),
-
-                    enabled = draft.isNotBlank()
+                    enabled = draft.isNotBlank() && !loading
                 ) {
-                    Text("भेजें")
+                    Text(if (loading) "रुकें..." else "भेजें")
                 }
 
-                // BACK BUTTON
-
                 Button(
-                    onClick = {
-                        screen = 0
-                    },
-
+                    onClick = { screen = 0 },
                     modifier = Modifier.weight(1f)
                 ) {
                     Text("वापस")
@@ -600,9 +550,8 @@ class MainActivity : ComponentActivity() {
             }
 
             Spacer(Modifier.height(4.dp))
-
             Info(
-                "Text Chat Offline Brain से काम करता है। Chat खोलने पर Voice Mic रोक दिया जाता है।"
+                "Online उपलब्ध न होने पर Offline AI से जवाब मिलेगा। Chat खोलने पर Voice Mic रोक दिया जाता है।"
             )
         }
     }
@@ -632,7 +581,6 @@ class MainActivity : ComponentActivity() {
                 .background(Color(0xFF05070F))
                 .statusBarsPadding()
                 .padding(20.dp),
-
             verticalArrangement =
                 Arrangement.spacedBy(14.dp)
         ) {
@@ -681,7 +629,6 @@ class MainActivity : ComponentActivity() {
                 .statusBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp),
-
             verticalArrangement =
                 Arrangement.spacedBy(14.dp)
         ) {
@@ -700,44 +647,32 @@ class MainActivity : ComponentActivity() {
             }
 
             Btn("लड़के की आवाज़") {
-
                 NightData.setFact("voice", "boy")
-
                 settingsMsg = "लड़के की आवाज़ चुनी गई।"
             }
 
             Btn("लड़की की आवाज़") {
-
                 NightData.setFact("voice", "girl")
-
                 settingsMsg = "लड़की की आवाज़ चुनी गई।"
             }
 
             Btn("बाकी ऐप के ऊपर खुलने की अनुमति दो") {
-
                 try {
-
                     startActivity(
                         Intent(
                             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                             Uri.parse("package:$packageName")
                         )
                     )
-
                 } catch (e: Exception) {
-
                     settingsMsg = "यह सेटिंग नहीं खुल पाई।"
                 }
             }
 
             if (active) {
-
                 Btn("सुनना बंद करो") {
-
                     NightVoiceService.stop(this@MainActivity)
-
                     active = false
-
                     settingsMsg = "सुनना बंद हो गया।"
                 }
             }
@@ -752,4 +687,3 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
-               
