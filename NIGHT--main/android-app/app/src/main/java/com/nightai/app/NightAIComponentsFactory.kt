@@ -19,24 +19,27 @@ object NightAIComponentsFactory {
     suspend fun create(
         context: Context,
         modelFileName: String? = null,
-        onUserText: (String) -> Unit,
-        onAIResponse: (NightFormattedResponse) -> Unit,
+        onUserText: (String) -> Unit = {},
+        onAIResponse: (NightFormattedResponse) -> Unit = {},
         onVoiceError: (String) -> Unit = {}
     ): NightAIComponents {
 
         val appContext = context.applicationContext
 
-        val modelManager = NightOfflineModelManager(appContext)
-        val offlineEngine = NightOfflineEngine(appContext)
+        val modelManager =
+            NightOfflineModelManager(appContext)
 
-        val modelName = modelFileName
+        val offlineEngine =
+            NightOfflineEngine(appContext)
+
+        val selectedModel = modelFileName
             ?: modelManager.listModels()
                 .firstOrNull {
                     it.status == NightModelStatus.AVAILABLE
                 }?.name
 
-        if (!modelName.isNullOrBlank()) {
-            offlineEngine.initialize(modelName)
+        if (!selectedModel.isNullOrBlank()) {
+            offlineEngine.initialize(selectedModel)
         }
 
         val onlineEngine =
