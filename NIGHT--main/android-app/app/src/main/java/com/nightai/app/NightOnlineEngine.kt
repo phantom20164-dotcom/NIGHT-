@@ -4,10 +4,14 @@ package com.nightai.app
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 data class NightOnlineResult(
     val success: Boolean,
@@ -24,13 +28,20 @@ data class NightOnlineConfig(
 class NightOnlineEngine(
     private val config: NightOnlineConfig
 ) {
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
+        .build()
+
+    private val jsonType =
+        "application/json; charset=utf-8".toMediaType()
 
     companion object {
         fun fromContext(context: Context): NightOnlineEngine {
             val baseUrl = Config.serverUrl(context)
                 .trim()
                 .trimEnd('/')
-                .ifBlank { ServerPrefs.DEFAULT_URL }
+                .ifBlank { ServerPrefs.getUrl(context).trimEnd('/') }
 
             return NightOnlineEngine(
                 NightOnlineConfig(
@@ -42,113 +53,78 @@ class NightOnlineEngine(
     }
 
     suspend fun sendPrompt(
-        prompt: String,
-        history: List<Pair<String, String>> = emptyList()
+        prompt: String
     ): NightOnlineResult = withContext(Dispatchers.IO) {
 
         if (prompt.isBlank()) {
             return@withContext NightOnlineResult(
-                false, "", "Prompt cannot be empty."
+                false, "", "सवाल खाली है।"
             )
         }
 
         if (!config.endpoint.startsWith("https://")) {
             return@withContext NightOnlineResult(
-                false, "", "Secure HTTPS server required."
+                false, "", "सही HTTPS Server URL सेट करें।"
             )
         }
 
         if (config.apiKey.isBlank()) {
             return@withContext NightOnlineResult(
-                false, "", "Server token is missing."
+                false, "", "Server Token उपलब्ध नहीं है।"
             )
         }
 
-        var connection: HttpURLConnection? = null
-
         try {
-            connection = (URL(config.endpoint).openConnection()
-                as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 15000
-                readTimeout = 90000
-                doOutput = true
-
-                setRequestProperty(
-                    "Content-Type",
-                    "application/json; charset=utf-8"
-                )
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty(
-                    "Authorization",
-                    "Bearer ${config.apiKey}"
-                )
-            }
-
-            val messages = JSONArray()
-
-            history.takeLast(12).forEach { (role, content) ->
-                messages.put(
-                    JSONObject()
-                        .put("role", role)
-                        .put("content", content)
-                )
-            }
-
             val body = JSONObject()
                 .put("message", prompt.trim())
-                .put("history", messages)
+                .put("history", JSONArray())
 
-            connection.outputStream.use {
-                it.write(body.toString().toByteArray(Charsets.UTF_8))
-            }
+            val request = Request.Builder()
+                .url(config.endpoint)
+                .header("Authorization", "Bearer ${config.apiKey}")
+                .header("Accept", "application/json")
+                .post(body.toString().toRequestBody(jsonType))
+                .build()
 
-            val status = connection.responseCode
+            client.newCall(request).execute().use { response ->
 
-            val stream = if (status in 200..299) {
-                connection.inputStream
-            } else {
-                connection.errorStream
-            }
+                val raw = response.body?.string().orEmpty()
 
-            val raw = stream?.bufferedReader()?.use {
-                it.readText()
-            }.orEmpty()
+                val json = runCatching {
+                    JSONObject(raw)
+                }.getOrNull()
 
-            val json = runCatching {
-                JSONObject(raw)
-            }.getOrNull()
+                if (!response.isSuccessful) {
+                    return@withContext NightOnlineResult(
+                        false,
+                        "",
+                        json?.optString("reply")
+                            ?.takeIf { it.isNotBlank() }
+                            ?: "Server Error: HTTP ${response.code}"
+                    )
+                }
 
-            if (status !in 200..299) {
-                return@withContext NightOnlineResult(
-                    false,
-                    "",
-                    json?.optString("reply")
-                        ?.takeIf { it.isNotBlank() }
-                        ?: "Server error: HTTP $status"
-                )
-            }
+                val reply = json?.optString("reply")
+                    .orEmpty()
+                    .trim()
 
-            val answer = json?.optString("reply")
-                .orEmpty()
-                .trim()
-
-            if (answer.isBlank()) {
-                NightOnlineResult(
-                    false, "", "Server returned an empty reply."
-                )
-            } else {
-                NightOnlineResult(true, answer)
+                if (reply.isBlank()) {
+                    NightOnlineResult(
+                        false, "", "Server से खाली जवाब मिला।"
+                    )
+                } else {
+                    NightOnlineResult(
+                        true, reply
+                    )
+                }
             }
 
         } catch (exception: Exception) {
             NightOnlineResult(
                 false,
                 "",
-                exception.message ?: "Online request failed."
+                exception.message ?: "Online connection failed."
             )
-        } finally {
-            connection?.disconnect()
         }
     }
 }
