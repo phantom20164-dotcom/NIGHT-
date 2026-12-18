@@ -25,27 +25,22 @@ class NightEmotionEngine {
             "खुश", "अच्छा लगा", "मजा आया",
             "happy", "great", "wonderful", "glad"
         ),
-
         NightEmotion.SAD to listOf(
             "दुख", "उदास", "अकेला", "रोना",
             "sad", "lonely", "upset", "unhappy"
         ),
-
         NightEmotion.ANGRY to listOf(
             "गुस्सा", "नाराज", "परेशान",
             "angry", "furious", "annoyed"
         ),
-
         NightEmotion.STRESSED to listOf(
             "तनाव", "थक गया", "चिंता",
             "stress", "worried", "overwhelmed"
         ),
-
         NightEmotion.CONFUSED to listOf(
             "समझ नहीं", "कन्फ्यूज", "पता नहीं",
             "confused", "unclear", "don't understand"
         ),
-
         NightEmotion.EXCITED to listOf(
             "उत्साहित", "शानदार", "कमाल",
             "excited", "amazing", "awesome"
@@ -96,7 +91,7 @@ class NightEmotionEngine {
         return when (emotion) {
             NightEmotion.HAPPY -> NightTone.FRIENDLY
             NightEmotion.SAD -> NightTone.FRIENDLY
-            NightEmotion.ANGRY -> NightTone.CALM_FALLBACK()
+            NightEmotion.ANGRY -> NightTone.PROFESSIONAL
             NightEmotion.STRESSED -> NightTone.FRIENDLY
             NightEmotion.CONFUSED -> NightTone.TEACHER
             NightEmotion.EXCITED -> NightTone.MOTIVATIONAL
@@ -112,8 +107,4 @@ class NightEmotionEngine {
             suggestedTone = NightTone.FRIENDLY
         )
     }
-}
-
-private fun NightTone.Companion.CALM_FALLBACK(): NightTone {
-    return NightTone.PROFESSIONAL
 }
