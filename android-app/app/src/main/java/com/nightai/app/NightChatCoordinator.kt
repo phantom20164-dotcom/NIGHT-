@@ -28,14 +28,16 @@ class NightChatCoordinator(context: Context) {
 
         if (Config.isReady(appContext)) {
             try {
-                val history = NightData.getLog(12).mapNotNull {
-                    (who, text) ->
-                    when (who) {
-                        "u" -> "user" to text
-                        "n" -> "assistant" to text
-                        else -> null
+                val history = NightData.getLog(13)
+                    .dropLast(1)
+                    .takeLast(12)
+                    .mapNotNull { (who, text) ->
+                        when (who) {
+                            "u" -> "user" to text
+                            "n" -> "assistant" to text
+                            else -> null
+                        }
                     }
-                }
 
                 val result = api.chat(input, history)
 
@@ -46,12 +48,14 @@ class NightChatCoordinator(context: Context) {
                     )
                 }
             } catch (_: Exception) {
-                // Online unavailable: use offline fallback.
+                // Online failure: continue offline.
             }
         }
 
+        val answer = offline.reply(input)
+
         return NightChatReply(
-            offline.reply(input),
+            answer,
             NightChatSource.OFFLINE
         )
     }
