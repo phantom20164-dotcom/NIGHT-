@@ -2,9 +2,9 @@
 package com.nightai.app
 
 import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
-import com.google.ai.edge.litertlm.Conversation
 import java.io.File
 
 class NightLiteRtModelRuntime : NightLocalModelRuntime {
@@ -32,14 +32,14 @@ class NightLiteRtModelRuntime : NightLocalModelRuntime {
         var newConversation: Conversation? = null
 
         return try {
-            val config = EngineConfig(
-                modelPath = modelFile.absolutePath,
-                backend = Backend.CPU()
+            newEngine = Engine(
+                EngineConfig(
+                    modelPath = modelFile.absolutePath,
+                    backend = Backend.CPU()
+                )
             )
 
-            newEngine = Engine(config)
             newEngine.initialize()
-
             newConversation = newEngine.createConversation()
 
             engine = newEngine
@@ -47,15 +47,8 @@ class NightLiteRtModelRuntime : NightLocalModelRuntime {
 
             true
         } catch (_: Exception) {
-            try {
-                newConversation?.close()
-            } catch (_: Exception) {
-            }
-
-            try {
-                newEngine?.close()
-            } catch (_: Exception) {
-            }
+            try { newConversation?.close() } catch (_: Exception) {}
+            try { newEngine?.close() } catch (_: Exception) {}
 
             engine = null
             conversation = null
@@ -71,32 +64,39 @@ class NightLiteRtModelRuntime : NightLocalModelRuntime {
             "Prompt cannot be empty."
         }
 
+        val activeEngine = engine
+            ?: throw IllegalStateException("Engine not initialized.")
+
         val activeConversation = conversation
-            ?: throw IllegalStateException(
-                "NIGHT Offline Model is not initialized."
-            )
+            ?: throw IllegalStateException("Conversation not initialized.")
+
+        check(activeEngine.isInitialized()) {
+            "Offline AI engine is not ready."
+        }
 
         val response = activeConversation.sendMessage(
             prompt.trim(),
-            maxOutputToken = maxTokens.coerceAtLeast(1)
+            maxOutputToken = maxTokens.coerceIn(1, 2048)
         )
 
-        return response.toString().trim()
+        return response.text.trim()
     }
 
     override suspend fun close() {
+        val oldConversation = conversation
+        val oldEngine = engine
+
+        conversation = null
+        engine = null
+
         try {
-            conversation?.close()
+            oldConversation?.close()
         } catch (_: Exception) {
-        } finally {
-            conversation = null
         }
 
         try {
-            engine?.close()
+            oldEngine?.close()
         } catch (_: Exception) {
-        } finally {
-            engine = null
         }
     }
 
