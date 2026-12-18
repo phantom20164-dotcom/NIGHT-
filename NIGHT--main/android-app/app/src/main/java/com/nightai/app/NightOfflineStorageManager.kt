@@ -23,7 +23,7 @@ class NightOfflineStorageManager(context: Context) {
 
     private val appContext = context.applicationContext
 
-    // Same folder used by NightOfflineModelManager.
+    // Keep this path aligned with NightOfflineModelManager.
     private val offlineDirectory =
         File(appContext.filesDir, "offline")
 
