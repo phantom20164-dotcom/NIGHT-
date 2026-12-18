@@ -1,4 +1,3 @@
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -33,7 +32,6 @@ android {
 
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
-
     implementation(composeBom)
     androidTestImplementation(composeBom)
 
@@ -49,7 +47,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // NIGHT AI Local Language Model Runtime
+    // NIGHT AI Offline Local Model Runtime
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.16.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
