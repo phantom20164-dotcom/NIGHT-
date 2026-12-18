@@ -20,7 +20,6 @@ class NightLiteRtModelRuntime : NightLocalModelRuntime {
     private var conversation: Conversation? = null
 
     override suspend fun initialize(modelPath: String): Boolean {
-
         close()
 
         val modelFile = File(modelPath)
@@ -34,27 +33,28 @@ class NightLiteRtModelRuntime : NightLocalModelRuntime {
         }
 
         var newEngine: Engine? = null
+        var newConversation: Conversation? = null
 
-        try {
-
+        return try {
             val config = EngineConfig(
                 modelPath = modelFile.absolutePath,
                 backend = Backend.CPU()
             )
 
             newEngine = Engine(config)
-
             newEngine.initialize()
 
-            val newConversation =
-                newEngine.createConversation()
+            newConversation = newEngine.createConversation()
 
             engine = newEngine
             conversation = newConversation
 
-            return true
-
-        } catch (error: Exception) {
+            true
+        } catch (_: Exception) {
+            try {
+                newConversation?.close()
+            } catch (_: Exception) {
+            }
 
             try {
                 newEngine?.close()
@@ -64,7 +64,7 @@ class NightLiteRtModelRuntime : NightLocalModelRuntime {
             engine = null
             conversation = null
 
-            return false
+            false
         }
     }
 
@@ -72,7 +72,6 @@ class NightLiteRtModelRuntime : NightLocalModelRuntime {
         prompt: String,
         maxTokens: Int
     ): String {
-
         require(prompt.isNotBlank()) {
             "Prompt cannot be empty."
         }
@@ -82,14 +81,14 @@ class NightLiteRtModelRuntime : NightLocalModelRuntime {
                 "NIGHT Offline Model is not initialized."
             )
 
-        val response =
-            activeConversation.sendMessage(prompt.trim())
+        val response = activeConversation.sendMessage(
+            prompt.trim()
+        )
 
-        return response.text.trim()
+        return response.toString().trim()
     }
 
     override suspend fun close() {
-
         try {
             conversation?.close()
         } catch (_: Exception) {
