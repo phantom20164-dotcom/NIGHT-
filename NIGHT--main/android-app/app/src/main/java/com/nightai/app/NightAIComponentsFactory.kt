@@ -1,4 +1,3 @@
-
 package com.nightai.app
 
 import android.content.Context
@@ -30,14 +29,14 @@ object NightAIComponentsFactory {
         val modelManager = NightOfflineModelManager(appContext)
         val offlineEngine = NightOfflineEngine(appContext)
 
-        val availableModel = modelFileName
+        val modelName = modelFileName
             ?: modelManager.listModels()
                 .firstOrNull {
                     it.status == NightModelStatus.AVAILABLE
                 }?.name
 
-        if (!availableModel.isNullOrBlank()) {
-            offlineEngine.initialize(availableModel)
+        if (!modelName.isNullOrBlank()) {
+            offlineEngine.initialize(modelName)
         }
 
         val onlineEngine =
