@@ -15,8 +15,8 @@ class NightVoiceManager(
 
     private val appContext = context.applicationContext
 
-    private var recognizer: SpeechRecognizer? = null
-    private var tts: TextToSpeech? = null
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var textToSpeech: TextToSpeech? = null
 
     @Volatile
     private var ttsReady = false
@@ -24,16 +24,12 @@ class NightVoiceManager(
     @Volatile
     private var closed = false
 
-    private var languageTag = "hi-IN"
-
     init {
-        tts = TextToSpeech(appContext, this)
+        textToSpeech = TextToSpeech(appContext, this)
     }
 
     fun startListening(languageTag: String = "hi-IN") {
         if (closed) return
-
-        this.languageTag = languageTag
 
         try {
             stopRecognizer()
@@ -45,8 +41,8 @@ class NightVoiceManager(
                 return
             }
 
-            recognizer = selection.recognizer
-            recognizer?.setRecognitionListener(this)
+            speechRecognizer = selection.recognizer
+            speechRecognizer?.setRecognitionListener(this)
 
             val intent = NightSpeechMode.createIntent(
                 appContext,
@@ -62,18 +58,20 @@ class NightVoiceManager(
                 )
             }
 
-            recognizer?.startListening(intent)
+            speechRecognizer?.startListening(intent)
 
         } catch (e: Exception) {
             stopRecognizer()
-            reportError(e.message ?: "Voice Recognition शुरू नहीं हुआ।")
+            reportError(
+                e.message ?: "Voice Recognition शुरू नहीं हुआ।"
+            )
         }
     }
 
     fun stopListening() {
         try {
-            recognizer?.stopListening()
-        } catch (e: Exception) {
+            speechRecognizer?.stopListening()
+        } catch (_: Exception) {
             reportError("Listening बंद नहीं हो सका।")
         }
     }
@@ -84,19 +82,19 @@ class NightVoiceManager(
 
     fun speak(
         message: String,
-        languageTag: String = this.languageTag
+        languageTag: String = "hi-IN"
     ) {
         if (closed || message.isBlank()) return
 
-        val engine = tts
+        val tts = textToSpeech
 
-        if (engine == null || !ttsReady) {
-            reportError("Voice Output अभी तैयार नहीं है।")
+        if (tts == null || !ttsReady) {
+            reportError("Voice Output तैयार नहीं है।")
             return
         }
 
         try {
-            val result = engine.setLanguage(
+            val result = tts.setLanguage(
                 Locale.forLanguageTag(languageTag)
             )
 
@@ -104,11 +102,11 @@ class NightVoiceManager(
                 result == TextToSpeech.LANG_MISSING_DATA ||
                 result == TextToSpeech.LANG_NOT_SUPPORTED
             ) {
-                reportError("इस भाषा का Voice Data उपलब्ध नहीं है।")
+                reportError("Voice Language Data उपलब्ध नहीं है।")
                 return
             }
 
-            engine.speak(
+            tts.speak(
                 message,
                 TextToSpeech.QUEUE_FLUSH,
                 null,
@@ -122,7 +120,7 @@ class NightVoiceManager(
 
     fun stopSpeaking() {
         try {
-            tts?.stop()
+            textToSpeech?.stop()
         } catch (_: Exception) {
         }
     }
@@ -134,23 +132,23 @@ class NightVoiceManager(
         stopRecognizer()
 
         try {
-            tts?.stop()
-            tts?.shutdown()
+            textToSpeech?.stop()
+            textToSpeech?.shutdown()
         } catch (_: Exception) {
         }
 
-        tts = null
+        textToSpeech = null
         ttsReady = false
     }
 
     private fun stopRecognizer() {
         try {
-            recognizer?.cancel()
-            recognizer?.destroy()
+            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
         } catch (_: Exception) {
         }
 
-        recognizer = null
+        speechRecognizer = null
     }
 
     private fun reportError(message: String) {
@@ -176,40 +174,20 @@ class NightVoiceManager(
     override fun onEndOfSpeech() {}
 
     override fun onError(error: Int) {
-        val message = when (error) {
-            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                "Microphone Permission दें।"
-
-            SpeechRecognizer.ERROR_NETWORK,
-            SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                "Speech Network उपलब्ध नहीं है।"
-
-            SpeechRecognizer.ERROR_NO_MATCH ->
-                "आवाज़ समझ नहीं आई।"
-
-            SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                "कोई आवाज़ नहीं मिली।"
-
-            else -> "Speech Recognition Error: $error"
-        }
-
-        reportError(message)
+        reportError("Speech Recognition Error: $error")
     }
 
     override fun onResults(results: Bundle?) {
         if (closed) return
 
-        val result = results
-            ?.getStringArrayList(
-                SpeechRecognizer.RESULTS_RECOGNITION
-            )
-            ?.firstOrNull()
-            ?.trim()
+        val result = results?.getStringArrayList(
+            SpeechRecognizer.RESULTS_RECOGNITION
+        )?.firstOrNull()?.trim()
 
         if (!result.isNullOrBlank()) {
             onSpeechResult(result)
         } else {
-            reportError("आवाज़ से कोई टेक्स्ट नहीं मिला।")
+            reportError("आवाज़ से टेक्स्ट नहीं मिला।")
         }
     }
 
@@ -220,3 +198,4 @@ class NightVoiceManager(
         params: Bundle?
     ) {}
 }
+
