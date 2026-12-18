@@ -11,7 +11,7 @@ data class NightAIComponents(
 ) {
     suspend fun shutdown() {
         voiceController.shutdown()
-        hybridEngine.shutdown()
+        offlineEngine.shutdown()
     }
 }
 
@@ -27,11 +27,8 @@ object NightAIComponentsFactory {
 
         val appContext = context.applicationContext
 
-        val modelManager =
-            NightOfflineModelManager(appContext)
-
-        val offlineEngine =
-            NightOfflineEngine(appContext)
+        val modelManager = NightOfflineModelManager(appContext)
+        val offlineEngine = NightOfflineEngine(appContext)
 
         val availableModel = modelFileName
             ?: modelManager.listModels()
