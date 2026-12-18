@@ -1,3 +1,4 @@
+
 package com.nightai.app
 
 import android.content.Context
@@ -26,11 +27,8 @@ object NightAIComponentsFactory {
 
         val appContext = context.applicationContext
 
-        val modelManager =
-            NightOfflineModelManager(appContext)
-
-        val offlineEngine =
-            NightOfflineEngine(appContext)
+        val modelManager = NightOfflineModelManager(appContext)
+        val offlineEngine = NightOfflineEngine(appContext)
 
         val selectedModel = modelFileName
             ?: modelManager.listModels()
@@ -42,37 +40,48 @@ object NightAIComponentsFactory {
             offlineEngine.initialize(selectedModel)
         }
 
-        val onlineEngine =
-            NightOnlineEngine.fromContext(appContext)
+        val serverUrl = Config.serverUrl(appContext)
+            .trim()
+            .trimEnd('/')
+            .ifBlank {
+                ServerPrefs.getUrl(appContext).trimEnd('/')
+            }
 
-        val networkManager =
-            NightNetworkManager(appContext)
+        val onlineEngine = NightOnlineEngine(
+            NightOnlineConfig(
+                endpoint = "$serverUrl/api/chat",
+                apiKey = Config.token(appContext),
+                model = ""
+            )
+        )
+
+        val networkManager = NightNetworkManager(appContext)
 
         val hybridEngine = NightHybridEngine(
-            onlineEngine = onlineEngine,
-            offlineEngine = offlineEngine,
-            networkManager = networkManager
+            onlineEngine,
+            offlineEngine,
+            networkManager
         )
 
         val aiController = NightAIController(
-            commandRouter = NightCommandRouter(),
-            hybridEngine = hybridEngine,
-            responseFormatter = NightResponseFormatter()
+            NightCommandRouter(),
+            hybridEngine,
+            NightResponseFormatter()
         )
 
         val voiceController = NightVoiceChatController(
-            context = appContext,
-            aiController = aiController,
-            onUserText = onUserText,
-            onAIResponse = onAIResponse,
-            onVoiceError = onVoiceError
+            appContext,
+            aiController,
+            onUserText,
+            onAIResponse,
+            onVoiceError
         )
 
         return NightAIComponents(
-            offlineEngine = offlineEngine,
-            hybridEngine = hybridEngine,
-            aiController = aiController,
-            voiceController = voiceController
+            offlineEngine,
+            hybridEngine,
+            aiController,
+            voiceController
         )
     }
 }
