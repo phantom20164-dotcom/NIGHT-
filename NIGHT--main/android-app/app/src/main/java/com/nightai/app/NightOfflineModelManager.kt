@@ -22,7 +22,8 @@ class NightOfflineModelManager(context: Context) {
 
     private val appContext = context.applicationContext
 
-    private val modelDirectory: File =
+    // Shared model folder used by the Offline Engine.
+    private val modelDirectory =
         File(appContext.filesDir, "offline/models")
 
     init {
@@ -52,7 +53,9 @@ class NightOfflineModelManager(context: Context) {
     }
 
     fun getModelInfo(fileName: String): NightModelInfo? {
-        val safeName = safeFileName(fileName) ?: return null
+        val safeName = safeFileName(fileName)
+            ?: return null
+
         val file = File(modelDirectory, safeName)
 
         if (!file.exists() || !file.isFile) {
@@ -98,12 +101,16 @@ class NightOfflineModelManager(context: Context) {
 
     fun getTotalModelStorage(): Long {
         return listModels()
-            .filter { it.status == NightModelStatus.AVAILABLE }
+            .filter {
+                it.status == NightModelStatus.AVAILABLE
+            }
             .sumOf { it.sizeBytes }
     }
 
     fun deleteModel(fileName: String): Boolean {
-        val safeName = safeFileName(fileName) ?: return false
+        val safeName = safeFileName(fileName)
+            ?: return false
+
         val file = File(modelDirectory, safeName)
 
         return file.exists() &&
