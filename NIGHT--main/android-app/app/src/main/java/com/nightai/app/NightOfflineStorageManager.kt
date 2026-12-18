@@ -1,4 +1,3 @@
-
 package com.nightai.app
 
 import android.content.Context
@@ -23,7 +22,7 @@ class NightOfflineStorageManager(context: Context) {
 
     private val appContext = context.applicationContext
 
-    // Same folder used by NightOfflineModelManager
+    // Same directory used by NightOfflineModelManager
     private val offlineDirectory =
         File(appContext.filesDir, "offline")
 
@@ -81,7 +80,8 @@ class NightOfflineStorageManager(context: Context) {
         val file = File(modelDirectory, name)
 
         return try {
-            if (file.isFile &&
+            if (
+                file.isFile &&
                 file.canonicalFile.parentFile ==
                 modelDirectory.canonicalFile
             ) file else null
@@ -96,7 +96,8 @@ class NightOfflineStorageManager(context: Context) {
         val file = File(dataDirectory, name)
 
         return try {
-            if (file.isFile &&
+            if (
+                file.isFile &&
                 file.canonicalFile.parentFile ==
                 dataDirectory.canonicalFile
             ) file else null
@@ -105,25 +106,21 @@ class NightOfflineStorageManager(context: Context) {
         }
     }
 
-    fun deleteModelFile(name: String): Boolean {
-        return getModelFile(name)?.delete() ?: false
-    }
+    fun deleteModelFile(name: String): Boolean =
+        getModelFile(name)?.delete() ?: false
 
-    fun deleteDataFile(name: String): Boolean {
-        return getDataFile(name)?.delete() ?: false
-    }
+    fun deleteDataFile(name: String): Boolean =
+        getDataFile(name)?.delete() ?: false
 
-    fun getModelStorageUsedBytes(): Long {
-        return modelDirectory.walkTopDown()
+    fun getModelStorageUsedBytes(): Long =
+        modelDirectory.walkTopDown()
             .filter { it.isFile }
             .sumOf { it.length() }
-    }
 
-    fun getDataStorageUsedBytes(): Long {
-        return dataDirectory.walkTopDown()
+    fun getDataStorageUsedBytes(): Long =
+        dataDirectory.walkTopDown()
             .filter { it.isFile }
             .sumOf { it.length() }
-    }
 
     private fun isSafeName(name: String): Boolean {
         return name.isNotBlank() &&
