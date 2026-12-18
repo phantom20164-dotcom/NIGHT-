@@ -1,4 +1,3 @@
-
 package com.nightai.app
 
 enum class NightAIMode {
@@ -44,20 +43,30 @@ class NightHybridEngine(
             return failure("कृपया अपना सवाल लिखें।")
         }
 
+        val tokenLimit = maxTokens.coerceIn(1, 2048)
+
         return when (selectedMode) {
             NightAIMode.ONLINE ->
-                onlineWithOfflineFallback(prompt, maxTokens)
+                onlineWithOfflineFallback(prompt, tokenLimit)
 
             NightAIMode.OFFLINE ->
-                generateOffline(prompt, maxTokens)
+                generateOffline(prompt, tokenLimit)
 
             NightAIMode.AUTO -> {
-                if (networkManager.isInternetAvailable()) {
-                    onlineWithOfflineFallback(prompt, maxTokens)
+                if (hasInternet()) {
+                    onlineWithOfflineFallback(prompt, tokenLimit)
                 } else {
-                    generateOffline(prompt, maxTokens)
+                    generateOffline(prompt, tokenLimit)
                 }
             }
+        }
+    }
+
+    private fun hasInternet(): Boolean {
+        return try {
+            networkManager.isInternetAvailable()
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -66,7 +75,7 @@ class NightHybridEngine(
         maxTokens: Int
     ): NightHybridResult {
 
-        if (networkManager.isInternetAvailable()) {
+        if (hasInternet()) {
             try {
                 val online = onlineEngine.sendPrompt(prompt)
 
@@ -78,7 +87,7 @@ class NightHybridEngine(
                     )
                 }
             } catch (_: Exception) {
-                // Online unavailable: try offline.
+                // Online failed; continue with offline AI.
             }
         }
 
@@ -93,7 +102,7 @@ class NightHybridEngine(
         return try {
             val offline = offlineEngine.generateResponse(
                 prompt = prompt,
-                maxTokens = maxTokens.coerceIn(1, 2048)
+                maxTokens = maxTokens
             )
 
             if (offline.success && offline.response.isNotBlank()) {
