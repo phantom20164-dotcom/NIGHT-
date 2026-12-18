@@ -1,0 +1,63 @@
+package com.nightai.app
+
+class NightAIController(
+    private val commandRouter: NightCommandRouter,
+    private val hybridEngine: NightHybridEngine,
+    private val responseFormatter: NightResponseFormatter
+) {
+
+    suspend fun ask(
+        userMessage: String,
+        maxTokens: Int = 512
+    ): NightFormattedResponse {
+
+        if (userMessage.isBlank()) {
+            return responseFormatter.formatError(
+                "कृपया पहले अपना सवाल लिखें।"
+            )
+        }
+
+        return try {
+            val route = commandRouter.route(userMessage)
+
+            val result = hybridEngine.generate(
+                prompt = route.prompt,
+                maxTokens = maxTokens
+            )
+
+            if (!result.success) {
+                return responseFormatter.formatError(
+                    result.error ?: "अभी जवाब उपलब्ध नहीं है।"
+                )
+            }
+
+            responseFormatter.format(
+                message = result.response,
+                type = NightResponseType.GENERAL,
+                title = when (result.source) {
+                    NightActiveSource.ONLINE -> "NIGHT AI · Online"
+                    NightActiveSource.OFFLINE -> "NIGHT AI · Offline"
+                    NightActiveSource.NONE -> "NIGHT AI"
+                }
+            )
+
+        } catch (exception: Exception) {
+            responseFormatter.formatError(
+                exception.message ?: "एक अनजान समस्या हुई।"
+            )
+        }
+    }
+
+    fun setMode(mode: NightAIMode) {
+        hybridEngine.setMode(mode)
+    }
+
+    fun getMode(): NightAIMode {
+        return hybridEngine.getMode()
+    }
+
+    fun getOfflineStatus(): NightOfflineEngineStatus {
+        return hybridEngine.getOfflineStatus()
+    }
+}
+
