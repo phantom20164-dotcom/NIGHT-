@@ -33,16 +33,7 @@ class NightHybridEngine(
         selectedMode = mode
     }
 
-    fun getMode(): NightAIMode {
-        return selectedMode
-    }
-
-    // Initialize the offline model before using offline generation.
-    suspend fun initializeOffline(
-        modelFileName: String
-    ): NightOfflineEngineStatus {
-        return offlineEngine.initialize(modelFileName)
-    }
+    fun getMode(): NightAIMode = selectedMode
 
     suspend fun generate(
         prompt: String,
@@ -50,109 +41,89 @@ class NightHybridEngine(
     ): NightHybridResult {
 
         if (prompt.isBlank()) {
-            return NightHybridResult(
-                false,
-                "",
-                NightActiveSource.NONE,
-                "Prompt cannot be empty."
-            )
+            return failure("कृपया अपना सवाल लिखें।")
         }
 
         return when (selectedMode) {
             NightAIMode.ONLINE ->
-                tryOnlineThenOffline(prompt, maxTokens)
+                onlineWithOfflineFallback(prompt, maxTokens)
 
             NightAIMode.OFFLINE ->
-                tryOffline(prompt, maxTokens)
+                generateOffline(prompt, maxTokens)
 
             NightAIMode.AUTO -> {
                 if (networkManager.isInternetAvailable()) {
-                    val onlineResult = tryOnline(prompt)
-
-                    if (onlineResult.success) {
-                        onlineResult
-                    } else {
-                        tryOffline(prompt, maxTokens)
-                    }
+                    onlineWithOfflineFallback(prompt, maxTokens)
                 } else {
-                    tryOffline(prompt, maxTokens)
+                    generateOffline(prompt, maxTokens)
                 }
             }
         }
     }
 
-    private suspend fun tryOnlineThenOffline(
+    private suspend fun onlineWithOfflineFallback(
         prompt: String,
         maxTokens: Int
     ): NightHybridResult {
+
         if (networkManager.isInternetAvailable()) {
-            val result = tryOnline(prompt)
-            if (result.success) return result
+            try {
+                val online = onlineEngine.sendPrompt(prompt)
+
+                if (online.success && online.response.isNotBlank()) {
+                    return NightHybridResult(
+                        success = true,
+                        response = online.response.trim(),
+                        source = NightActiveSource.ONLINE
+                    )
+                }
+            } catch (_: Exception) {
+                // Online unavailable: try offline.
+            }
         }
 
-        return tryOffline(prompt, maxTokens)
+        return generateOffline(prompt, maxTokens)
     }
 
-    private suspend fun tryOnline(
-        prompt: String
+    private suspend fun generateOffline(
+        prompt: String,
+        maxTokens: Int
     ): NightHybridResult {
-        return try {
-            val result = onlineEngine.sendPrompt(prompt)
 
-            if (result.success) {
+        return try {
+            val offline = offlineEngine.generateResponse(
+                prompt = prompt,
+                maxTokens = maxTokens.coerceIn(1, 2048)
+            )
+
+            if (offline.success && offline.response.isNotBlank()) {
                 NightHybridResult(
-                    true,
-                    result.response,
-                    NightActiveSource.ONLINE
+                    success = true,
+                    response = offline.response.trim(),
+                    source = NightActiveSource.OFFLINE
                 )
             } else {
-                NightHybridResult(
-                    false,
-                    "",
-                    NightActiveSource.NONE,
-                    result.error
+                failure(
+                    offline.error ?: "Offline AI अभी तैयार नहीं है।"
                 )
             }
         } catch (exception: Exception) {
-            NightHybridResult(
-                false,
-                "",
-                NightActiveSource.NONE,
-                exception.message ?: "Online request failed."
+            failure(
+                exception.message ?: "Offline AI में समस्या हुई।"
             )
         }
     }
 
-    private suspend fun tryOffline(
-        prompt: String,
-        maxTokens: Int
-    ): NightHybridResult {
-        val result = offlineEngine.generateResponse(
-            prompt = prompt,
-            maxTokens = maxTokens
+    private fun failure(message: String): NightHybridResult {
+        return NightHybridResult(
+            success = false,
+            response = "",
+            source = NightActiveSource.NONE,
+            error = message
         )
-
-        return if (result.success) {
-            NightHybridResult(
-                true,
-                result.response,
-                NightActiveSource.OFFLINE
-            )
-        } else {
-            NightHybridResult(
-                false,
-                "",
-                NightActiveSource.NONE,
-                result.error ?: "Offline AI is not ready."
-            )
-        }
     }
 
     fun getOfflineStatus(): NightOfflineEngineStatus {
         return offlineEngine.getStatus()
-    }
-
-    suspend fun shutdown() {
-        offlineEngine.shutdown()
     }
 }
