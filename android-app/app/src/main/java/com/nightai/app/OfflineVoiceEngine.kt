@@ -41,9 +41,10 @@ class OfflineVoiceEngine(
     private var lastToast = 0L
     private var lastSys = ""
 
-    private var voiceScope = CoroutineScope(
-        SupervisorJob() + Dispatchers.Main.immediate
-    )
+    private var voiceScope =
+        CoroutineScope(
+            SupervisorJob() + Dispatchers.Main.immediate
+        )
 
     private val chatCoordinator by lazy {
         NightChatCoordinator(context.applicationContext)
@@ -90,12 +91,24 @@ class OfflineVoiceEngine(
         "मम्मी" to listOf(
             "mummy", "mom", "maa", "mother", "mama"
         ),
-        "माँ" to listOf("mummy", "mom", "maa", "mother"),
-        "मां" to listOf("mummy", "mom", "maa", "mother"),
-        "पापा" to listOf("papa", "dad", "father", "pappa"),
-        "भाई" to listOf("bhai", "brother", "bro"),
-        "दीदी" to listOf("didi", "sister", "sis"),
-        "बहन" to listOf("behen", "bahan", "sister", "sis")
+        "माँ" to listOf(
+            "mummy", "mom", "maa", "mother"
+        ),
+        "मां" to listOf(
+            "mummy", "mom", "maa", "mother"
+        ),
+        "पापा" to listOf(
+            "papa", "dad", "father", "pappa"
+        ),
+        "भाई" to listOf(
+            "bhai", "brother", "bro"
+        ),
+        "दीदी" to listOf(
+            "didi", "sister", "sis"
+        ),
+        "बहन" to listOf(
+            "behen", "bahan", "sister", "sis"
+        )
     )
 
     // ---------------- START / STOP ----------------
@@ -110,7 +123,6 @@ class OfflineVoiceEngine(
         }
 
         running = true
-        speaking = false
         NightData.init(context)
         sys("शुरू हो रहा है")
 
@@ -121,7 +133,6 @@ class OfflineVoiceEngine(
 
     fun stop() {
         running = false
-        speaking = false
         voiceScope.cancel()
         main.removeCallbacksAndMessages(null)
 
@@ -134,57 +145,74 @@ class OfflineVoiceEngine(
     }
 
     private fun createTts(engine: String?) {
+
         val cb = TextToSpeech.OnInitListener { status ->
 
             if (!running) return@OnInitListener
 
             if (status == TextToSpeech.SUCCESS) {
+
                 setupTts()
                 sys("आवाज़ इंजन चालू")
                 greet()
 
             } else if (engine != null) {
+
                 tts?.shutdown()
                 tts = null
                 createTts(null)
 
             } else {
+
                 sys("आवाज़ इंजन शुरू नहीं हुआ")
-                toast("फोन की Text-to-speech सेटिंग जाँचो।")
+
+                toast(
+                    "आवाज़ इंजन शुरू नहीं हुआ। फोन की Text-to-speech सेटिंग जाँचो।"
+                )
+
                 listen()
             }
         }
 
         tts = if (engine != null) {
+
             TextToSpeech(
                 context.applicationContext,
                 cb,
                 engine
             )
+
         } else {
-            TextToSpeech(context.applicationContext, cb)
+
+            TextToSpeech(
+                context.applicationContext,
+                cb
+            )
         }
     }
 
     private fun greet() {
+
         val girl = NightData.getFact("voice") == "girl"
 
         speak(
-            if (girl) {
+            if (girl)
                 "नमस्ते, मैं सुन रही हूँ।"
-            } else {
+            else
                 "नमस्ते, मैं सुन रहा हूँ।"
-            }
         )
     }
 
     private fun sys(msg: String) {
+
         if (msg == lastSys) return
+
         lastSys = msg
         NightData.addLog("s", msg)
     }
 
     private fun toast(msg: String) {
+
         val now = System.currentTimeMillis()
 
         if (now - lastToast < 8000) return
@@ -200,9 +228,8 @@ class OfflineVoiceEngine(
         }
     }
 
-    // ---------------- TEXT TO SPEECH ----------------
-
     private fun setupTts() {
+
         val t = tts ?: return
         var hindi = false
 
@@ -212,23 +239,28 @@ class OfflineVoiceEngine(
             r != TextToSpeech.LANG_MISSING_DATA &&
             r != TextToSpeech.LANG_NOT_SUPPORTED
         ) {
+
             hindi = true
+
         } else {
+
             try {
+
                 val v = t.voices?.firstOrNull {
-                    it.locale.language == "hi" &&
-                    !it.isNetworkConnectionRequired
+                    it.locale.language == "hi"
                 }
 
                 if (v != null) {
-                    hindi = t.setVoice(v) == TextToSpeech.SUCCESS
+                    t.setVoice(v)
+                    hindi = true
                 }
+
             } catch (e: Exception) {
-                sys("हिंदी आवाज़ जाँचने में समस्या")
             }
         }
 
         if (!hindi) {
+
             val r2 = t.setLanguage(Locale("en", "IN"))
 
             if (
@@ -238,8 +270,11 @@ class OfflineVoiceEngine(
                 t.setLanguage(Locale.ENGLISH)
             }
 
-            sys("हिंदी आवाज़ नहीं मिली। TTS सेटिंग जाँचो।")
-            toast("फोन में हिंदी आवाज़ का पैक इंस्टॉल करो।")
+            sys("हिंदी आवाज़ नहीं मिली। Google Text-to-speech में हिंदी डाउनलोड करो")
+
+            toast(
+                "फोन में हिंदी आवाज़ नहीं है। Google Text-to-speech में हिंदी डाउनलोड करो।"
+            )
         }
 
         applyVoice()
@@ -250,7 +285,9 @@ class OfflineVoiceEngine(
                 override fun onStart(utteranceId: String?) {}
 
                 override fun onDone(utteranceId: String?) {
+
                     main.post {
+
                         main.removeCallbacks(speakGuard)
                         speaking = false
                         listenLater(300)
@@ -259,11 +296,13 @@ class OfflineVoiceEngine(
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
+
                     main.post {
+
                         main.removeCallbacks(speakGuard)
                         speaking = false
                         sys("बोलने में दिक्कत आई")
-                        listenLater(500)
+                        listenLater(300)
                     }
                 }
             }
@@ -271,84 +310,119 @@ class OfflineVoiceEngine(
     }
 
     private fun applyVoice() {
+
         val girl = NightData.getFact("voice") == "girl"
         mind.girl = girl
 
         val t = tts ?: return
 
         if (girl) {
-            t.setPitch(1.2f)
-            t.setSpeechRate(0.95f)
+
+            t.setPitch(1.5f)
+            t.setSpeechRate(1.0f)
+
         } else {
-            t.setPitch(1.0f)
-            t.setSpeechRate(0.95f)
+
+            t.setPitch(1.15f)
+            t.setSpeechRate(1.05f)
         }
     }
 
-    // ---------------- SPEECH RECOGNITION ----------------
+    // ---------------- SUNNA ----------------
 
     private fun listenLater(delayMs: Long) {
+
         if (!running) return
 
-        main.postDelayed({
-            listen()
-        }, delayMs)
+        main.postDelayed(
+            { listen() },
+            delayMs
+        )
     }
 
     private fun errName(e: Int): String = when (e) {
+
         1 -> "नेटवर्क टाइमआउट"
         2 -> "नेटवर्क"
-        3 -> "माइक व्यस्त"
+        3 -> "माइक किसी और ऐप के पास है"
         4 -> "सर्वर"
         5 -> "क्लाइंट"
         8 -> "सुनने वाली सेवा व्यस्त"
         9 -> "अनुमति नहीं"
         12 -> "भाषा समर्थित नहीं"
         13 -> "भाषा उपलब्ध नहीं"
+
         else -> "कोड $e"
     }
 
     private fun listen() {
+
         if (!running || speaking) return
 
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            sys("आवाज़ पहचान सेवा नहीं मिली")
-            toast("फोन में Speech Recognition सेवा इंस्टॉल करो।")
+
+            sys("फोन में Google की आवाज़ पहचान सेवा नहीं मिली")
+
+            toast(
+                "इस फोन में आवाज़ पहचानने वाली सेवा (Google) नहीं मिली।"
+            )
+
             return
         }
 
         if (recognizer == null) {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(context)
+
+            recognizer =
+                SpeechRecognizer.createSpeechRecognizer(context)
+
             recognizer?.setRecognitionListener(listener)
         }
 
         val intent = Intent(
             RecognizerIntent.ACTION_RECOGNIZE_SPEECH
         ).apply {
+
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
             )
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE,
+                "hi-IN"
+            )
+
             putExtra(
                 RecognizerIntent.EXTRA_PREFER_OFFLINE,
                 preferOffline && !offlineBroken
             )
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+
+            putExtra(
+                RecognizerIntent.EXTRA_PARTIAL_RESULTS,
+                false
+            )
+
+            putExtra(
+                RecognizerIntent.EXTRA_MAX_RESULTS,
+                1
+            )
         }
 
         try {
+
             recognizer?.startListening(intent)
+
         } catch (e: Exception) {
-            sys("सुनना शुरू नहीं हो पाया")
+
+            sys("सुनना शुरू नहीं हो पाया, फिर कोशिश")
+
             recognizer?.destroy()
             recognizer = null
-            listenLater(1000)
+
+            listenLater(800)
         }
     }
-
-    private val listener = object : RecognitionListener {
+        private val listener = object : RecognitionListener {
 
         override fun onReadyForSpeech(params: Bundle?) {
             micBusyStreak = 0
@@ -367,6 +441,7 @@ class OfflineVoiceEngine(
         override fun onEvent(eventType: Int, params: Bundle?) {}
 
         override fun onResults(results: Bundle?) {
+
             errorStreak = 0
             micBusyStreak = 0
 
@@ -384,7 +459,6 @@ class OfflineVoiceEngine(
         }
 
         override fun onError(error: Int) {
-            if (!running || speaking) return
 
             if (
                 error != SpeechRecognizer.ERROR_NO_MATCH &&
@@ -396,24 +470,30 @@ class OfflineVoiceEngine(
             when (error) {
 
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
-                    toast("माइक की अनुमति दो।")
+
+                    toast("माइक की अनुमति दो, तभी मैं सुन पाऊँगा।")
                     running = false
                 }
 
                 12, 13 -> {
+
                     offlineBroken = true
                     preferOffline = false
 
-                    toast("ऑफलाइन भाषा पैक उपलब्ध नहीं है।")
+                    toast(
+                        "ऑफलाइन हिंदी पैक नहीं मिला। अभी इंटरनेट से सुन रहा हूँ।"
+                    )
 
                     recognizer?.destroy()
                     recognizer = null
-                    listenLater(800)
+
+                    listenLater(400)
                 }
 
                 SpeechRecognizer.ERROR_AUDIO,
                 SpeechRecognizer.ERROR_CLIENT,
                 SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+
                     micBusyStreak++
 
                     recognizer?.runCatching {
@@ -423,48 +503,68 @@ class OfflineVoiceEngine(
 
                     recognizer = null
 
-                    if (micBusyStreak % 3 == 0) {
-                        toast("माइक इस्तेमाल करने वाला दूसरा ऐप बंद करो।")
+                    if (
+                        micBusyStreak == 2 ||
+                        micBusyStreak % 6 == 0
+                    ) {
+
+                        toast(
+                            "माइक Gboard या किसी वॉइस-टाइपिंग के पास है। Gboard बंद करो।"
+                        )
                     }
 
                     listenLater(
-                        (1500L * micBusyStreak).coerceAtMost(8000L)
+                        (1500L * micBusyStreak)
+                            .coerceAtMost(8000L)
                     )
                 }
 
                 SpeechRecognizer.ERROR_NETWORK,
                 SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
                 SpeechRecognizer.ERROR_SERVER -> {
-                    if (!offlineBroken) {
-                        errorStreak++
 
-                        if (errorStreak >= 2) {
-                            preferOffline = !preferOffline
-                            errorStreak = 0
+                    if (offlineBroken) {
+
+                        listenLater(3000)
+
+                    } else {
+
+                        if (preferOffline) {
+
+                            errorStreak++
+
+                            if (errorStreak >= 2) {
+                                preferOffline = false
+                                errorStreak = 0
+                            }
+
+                        } else {
+
+                            preferOffline = true
                         }
-                    }
 
-                    recognizer?.destroy()
-                    recognizer = null
-                    listenLater(1500)
+                        listenLater(800)
+                    }
                 }
 
                 SpeechRecognizer.ERROR_NO_MATCH,
                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                    listenLater(300)
+
+                    listenLater(200)
                 }
 
-                else -> listenLater(800)
+                else -> listenLater(500)
             }
         }
     }
 
-    // PART 2 will continue below this line.  
-    // ---------------- TEXT TO SPEECH ----------------
+    // ---------------- BOLNA ----------------
 
     private fun speak(text: String) {
+
         NightData.addLog("n", text)
         onReply(text)
+
         applyVoice()
 
         speaking = true
@@ -485,104 +585,118 @@ class OfflineVoiceEngine(
         )
 
         if (ok != TextToSpeech.SUCCESS) {
+
             main.removeCallbacks(speakGuard)
             speaking = false
+
             sys("बोलने का आदेश नहीं चला")
+
             listenLater(500)
         }
     }
 
-    // ---------------- VOICE COMMANDS ----------------
+    // ---------------- SAMJHNA ----------------
 
     private fun handle(raw: String) {
+
         onHeard(raw)
         NightData.addLog("u", raw)
 
         val t = NightData.norm(raw)
 
-        if (NightData.has(
+        if (
+            NightData.has(
                 t,
                 "सुनना बंद",
                 "सुनना बन्द",
                 "stop listening"
             )
         ) {
+
             speak("ठीक है, सुनना बंद कर रहा हूँ।")
 
             running = false
 
-            main.postDelayed({
-                NightVoiceService.stop(context)
-            }, 2500)
+            main.postDelayed(
+                { NightVoiceService.stop(context) },
+                2500
+            )
 
             return
         }
 
         if (mind.hasPending()) {
+
             speak(mind.consumePending(raw))
             return
         }
 
-        if (NightData.has(
+        if (
+            NightData.has(
                 t,
                 "लड़की की आवाज",
                 "लड़की वाली आवाज",
                 "girl voice"
             )
         ) {
+
             NightData.setFact("voice", "girl")
             applyVoice()
 
             speak(
                 "ठीक है, अब मैं लड़की की आवाज़ में बात करूँगी।"
             )
+
             return
         }
 
-        if (NightData.has(
+        if (
+            NightData.has(
                 t,
                 "लड़के की आवाज",
                 "लड़के वाली आवाज",
                 "boy voice"
             )
         ) {
+
             NightData.setFact("voice", "boy")
             applyVoice()
 
             speak(
                 "ठीक है, अब मैं लड़के की आवाज़ में बात करूँगा।"
             )
+
             return
         }
 
         val learnMatch = Regex(
-            "(?:सीखो|सिखो|seekho|seekh|learn) " +
-            "(.+?) (?:मतलब|matlab|means) (.+)"
+            "(?:सीखो|सिखो|seekho|seekh|learn) (.+?) (?:मतलब|matlab|means) (.+)"
         ).find(t)
 
         if (learnMatch != null) {
+
             val phrase = learnMatch.groupValues[1]
             val target = learnMatch.groupValues[2]
 
             NightData.setAction(phrase, target)
 
             speak(
-                "समझ गया। अब जब तुम $phrase बोलोगे " +
-                "तो मैं $target खोलूँगा।"
+                "समझ गया। अब जब तुम \"$phrase\" बोलोगे तो मैं \"$target\" खोलूँगा।"
             )
+
             return
         }
 
         val learnedAction = NightData.getAction(t)
 
         if (learnedAction != null) {
+
             speak(openApp(learnedAction))
             return
         }
 
-        // ---------------- TIME ----------------
-
-        if (NightData.has(
+        if (
+            NightData.has(
                 t,
                 "कितने बजे",
                 "टाइम क्या",
@@ -591,21 +705,21 @@ class OfflineVoiceEngine(
                 "time kya"
             )
         ) {
+
             val c = Calendar.getInstance()
             var h = c.get(Calendar.HOUR)
 
             if (h == 0) h = 12
 
             speak(
-                "अभी $h बजकर " +
-                "${c.get(Calendar.MINUTE)} मिनट हुए हैं।"
+                "अभी $h बजकर ${c.get(Calendar.MINUTE)} मिनट हुए हैं।"
             )
+
             return
         }
 
-        // ---------------- DATE ----------------
-
-        if (NightData.has(
+        if (
+            NightData.has(
                 t,
                 "आज की तारीख",
                 "तारीख क्या",
@@ -613,23 +727,22 @@ class OfflineVoiceEngine(
                 "today date"
             )
         ) {
+
             val c = Calendar.getInstance()
 
             speak(
-                "आज ${c.get(Calendar.DAY_OF_MONTH)} तारीख है, " +
-                "महीना ${c.get(Calendar.MONTH) + 1}, " +
-                "साल ${c.get(Calendar.YEAR)}।"
+                "आज ${c.get(Calendar.DAY_OF_MONTH)} तारीख है, महीना ${c.get(Calendar.MONTH) + 1}, साल ${c.get(Calendar.YEAR)}।"
             )
+
             return
         }
-
-        // ---------------- VOLUME ----------------
 
         val am = context.getSystemService(
             Context.AUDIO_SERVICE
         ) as AudioManager
 
-        if (NightData.has(
+        if (
+            NightData.has(
                 t,
                 "आवाज़ बढ़ा",
                 "वॉल्यूम बढ़ा",
@@ -637,6 +750,7 @@ class OfflineVoiceEngine(
                 "volume up"
             )
         ) {
+
             am.adjustStreamVolume(
                 AudioManager.STREAM_MUSIC,
                 AudioManager.ADJUST_RAISE,
@@ -647,7 +761,8 @@ class OfflineVoiceEngine(
             return
         }
 
-        if (NightData.has(
+        if (
+            NightData.has(
                 t,
                 "आवाज़ कम",
                 "वॉल्यूम कम",
@@ -655,6 +770,7 @@ class OfflineVoiceEngine(
                 "volume down"
             )
         ) {
+
             am.adjustStreamVolume(
                 AudioManager.STREAM_MUSIC,
                 AudioManager.ADJUST_LOWER,
@@ -665,44 +781,43 @@ class OfflineVoiceEngine(
             return
         }
 
-        // ---------------- CALL ----------------
-
-        if (NightData.has(
+        if (
+            NightData.has(
                 t,
                 "कॉल",
                 "फोन लगा",
                 "call"
             )
         ) {
+
             speak(doCall(t))
             return
         }
 
-        // ---------------- OPEN APP ----------------
-
         if (openWords.any { NightData.has(t, it) }) {
+
             speak(openApp(t))
             return
         }
 
-        // ---------------- AI CHAT ----------------
-
-        if (onUnknown?.invoke(raw) == true) {
-            return
-        }
+        if (onUnknown?.invoke(raw) == true) return
 
         askServer(raw)
     }
 
-    // ---------------- ONLINE / OFFLINE AI ----------------
+    // ---------------- AI SE POOCHNA ----------------
 
     private fun askServer(raw: String) {
+
         speaking = true
         recognizer?.cancel()
+
         main.removeCallbacks(speakGuard)
 
         voiceScope.launch {
+
             try {
+
                 val result = withContext(Dispatchers.IO) {
                     chatCoordinator.sendMessage(raw)
                 }
@@ -716,28 +831,41 @@ class OfflineVoiceEngine(
                 )
 
             } catch (e: CancellationException) {
+
                 throw e
 
             } catch (e: Exception) {
+
                 if (running) {
-                    sys("AI जवाब में समस्या: ${e.message}")
-                    speak("अभी जवाब नहीं मिल पाया। दोबारा पूछो।")
+
+                    sys(
+                        "AI जवाब में समस्या: ${e.message ?: "unknown"}"
+                    )
+
+                    speak(
+                        "अभी जवाब नहीं मिल पाया। दोबारा पूछो।"
+                    )
                 }
             }
         }
     }
 
-    // ---------------- CALL HELPERS ----------------
+    // ---------------- CALL ----------------
 
     private fun toAsciiDigits(s: String): String {
+
         val sb = StringBuilder()
 
         for (ch in s) {
+
             if (ch in '०'..'९') {
+
                 sb.append(
                     ('0'.code + (ch - '०')).toChar()
                 )
+
             } else {
+
                 sb.append(ch)
             }
         }
@@ -750,6 +878,7 @@ class OfflineVoiceEngine(
             PackageManager.PERMISSION_GRANTED
 
     private fun doCall(t: String): String {
+
         val digits = toAsciiDigits(t)
             .filter { it.isDigit() }
 
@@ -757,12 +886,12 @@ class OfflineVoiceEngine(
             if (digits.length >= 7) digits else null
 
         if (number == null) {
+
             val m = Regex(
                 "(.+?) को (?:कॉल|फोन|call)"
+            ).find(t) ?: Regex(
+                "(?:कॉल|call|फोन) (.+)"
             ).find(t)
-                ?: Regex(
-                    "(?:कॉल|call|फोन) (.+)"
-                ).find(t)
 
             val stop = setOf(
                 "करो", "लगाओ", "मुझे",
@@ -782,13 +911,13 @@ class OfflineVoiceEngine(
             }
 
             if (!hasPerm(Manifest.permission.READ_CONTACTS)) {
-                return "संपर्क देखने की अनुमति दो।"
+                return "संपर्क देखने की अनुमति दो, फिर कॉल लगाऊँगा।"
             }
 
             number = findContact(name)
 
             if (number == null) {
-                return "संपर्क में $name नहीं मिला।"
+                return "संपर्क में \"$name\" नहीं मिला।"
             }
         }
 
@@ -797,34 +926,37 @@ class OfflineVoiceEngine(
         )
 
         return try {
+
             val i = Intent(
-                if (canCall) {
+                if (canCall)
                     Intent.ACTION_CALL
-                } else {
-                    Intent.ACTION_DIAL
-                },
+                else
+                    Intent.ACTION_DIAL,
                 Uri.parse("tel:$number")
             )
 
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
             context.startActivity(i)
 
-            if (canCall) {
+            if (canCall)
                 "कॉल लगा रहा हूँ।"
-            } else {
+            else
                 "नंबर डायल स्क्रीन पर खोल दिया है।"
-            }
 
         } catch (e: Exception) {
+
             "कॉल नहीं लग पाई।"
         }
     }
 
     private fun findContact(name: String): String? {
+
         val cands = ArrayList<String>()
         cands.add(name)
 
         for ((k, v) in contactAliases) {
+
             if (name.contains(NightData.norm(k))) {
                 cands.addAll(v)
             }
@@ -842,12 +974,15 @@ class OfflineVoiceEngine(
         ) ?: return null
 
         cursor.use {
+
             while (it.moveToNext()) {
+
                 val n = NightData.norm(
                     it.getString(0) ?: ""
                 )
 
-                if (cands.any { k ->
+                if (
+                    cands.any { k ->
                         n.contains(NightData.norm(k))
                     }
                 ) {
@@ -859,9 +994,10 @@ class OfflineVoiceEngine(
         return null
     }
 
-    // ---------------- OPEN APPLICATION ----------------
+    // ---------------- APP KHOLNA ----------------
 
     private fun openApp(spoken: String): String {
+
         var name = NightData.norm(spoken)
 
         for (w in openWords) {
@@ -880,7 +1016,9 @@ class OfflineVoiceEngine(
         var key = name
 
         for ((hi, en) in aliases) {
+
             if (name.contains(NightData.norm(hi))) {
+
                 key = en
                 break
             }
@@ -895,6 +1033,7 @@ class OfflineVoiceEngine(
             query,
             0
         ).firstOrNull {
+
             it.loadLabel(pm)
                 .toString()
                 .lowercase()
@@ -902,6 +1041,7 @@ class OfflineVoiceEngine(
         }
 
         val launchIntent = match?.let { info ->
+
             pm.getLaunchIntentForPackage(
                 info.activityInfo.packageName
             )
@@ -912,6 +1052,7 @@ class OfflineVoiceEngine(
         }
 
         return try {
+
             launchIntent.addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK
             )
@@ -921,6 +1062,7 @@ class OfflineVoiceEngine(
             "$name खोल रहा हूँ।"
 
         } catch (e: Exception) {
+
             "ऐप नहीं खुल पाया।"
         }
     }
