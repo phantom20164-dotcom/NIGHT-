@@ -17,12 +17,18 @@ data class NightModelInfo(
     val status: NightModelStatus
 )
 
-class NightOfflineModelManager(context: Context) {
+class NightOfflineModelManager(
+    context: Context
+) {
 
-    private val appContext = context.applicationContext
+    private val appContext =
+        context.applicationContext
+
+    private val storageManager =
+        NightOfflineStorageManager(appContext)
 
     private val modelDirectory: File =
-        File(appContext.filesDir, "offline/models")
+        File(storageManager.getModelDirectory())
 
     init {
         if (!modelDirectory.exists()) {
@@ -35,12 +41,14 @@ class NightOfflineModelManager(context: Context) {
     }
 
     fun listModels(): List<NightModelInfo> {
+
         val files = modelDirectory.listFiles()
             ?: return emptyList()
 
         return files
             .filter { it.isFile }
             .map { file ->
+
                 NightModelInfo(
                     name = file.name,
                     filePath = file.absolutePath,
@@ -48,15 +56,20 @@ class NightOfflineModelManager(context: Context) {
                     status = validateModelFile(file)
                 )
             }
+            .sortedBy { it.name }
     }
 
-    fun getModelInfo(fileName: String): NightModelInfo? {
+    fun getModelInfo(
+        fileName: String
+    ): NightModelInfo? {
+
         val safeName = safeFileName(fileName)
             ?: return null
 
         val file = File(modelDirectory, safeName)
 
         if (!file.exists() || !file.isFile) {
+
             return NightModelInfo(
                 name = safeName,
                 filePath = file.absolutePath,
@@ -73,39 +86,55 @@ class NightOfflineModelManager(context: Context) {
         )
     }
 
-    fun validateModelFile(file: File): NightModelStatus {
+    fun validateModelFile(
+        file: File
+    ): NightModelStatus {
+
         if (!file.exists()) {
             return NightModelStatus.MISSING
         }
 
-        if (!file.isFile || file.length() <= 0L) {
+        if (!file.isFile) {
             return NightModelStatus.INVALID
         }
 
-        return if (
-            file.extension.equals("litertlm", ignoreCase = true)
-        ) {
-            NightModelStatus.AVAILABLE
-        } else {
-            NightModelStatus.INVALID
+        if (!file.canRead() || file.length() <= 0L) {
+            return NightModelStatus.INVALID
         }
+
+        if (!file.extension.equals(
+                "litertlm",
+                ignoreCase = true
+            )
+        ) {
+            return NightModelStatus.INVALID
+        }
+
+        return NightModelStatus.AVAILABLE
     }
 
     fun hasAvailableModel(): Boolean {
+
         return listModels().any {
             it.status == NightModelStatus.AVAILABLE
         }
     }
 
     fun getTotalModelStorage(): Long {
+
         return listModels()
             .filter {
                 it.status == NightModelStatus.AVAILABLE
             }
-            .sumOf { it.sizeBytes }
+            .sumOf {
+                it.sizeBytes
+            }
     }
 
-    fun deleteModel(fileName: String): Boolean {
+    fun deleteModel(
+        fileName: String
+    ): Boolean {
+
         val safeName = safeFileName(fileName)
             ?: return false
 
@@ -117,6 +146,7 @@ class NightOfflineModelManager(context: Context) {
     }
 
     fun getModelStatus(): NightModelStatus {
+
         if (!modelDirectory.exists()) {
             return NightModelStatus.NOT_INSTALLED
         }
@@ -128,14 +158,19 @@ class NightOfflineModelManager(context: Context) {
         }
     }
 
-    private fun safeFileName(name: String): String? {
+    private fun safeFileName(
+        name: String
+    ): String? {
+
         val cleaned = name.trim()
 
         if (cleaned.isBlank()) return null
-        if (cleaned.contains("/") || cleaned.contains("\\")) return null
-        if (cleaned == "." || cleaned == "..") return null
+        if (cleaned.contains("/")) return null
+        if (cleaned.contains("\\")) return null
+        if (cleaned.contains(":")) return null
+        if (cleaned == ".") return null
+        if (cleaned == "..") return null
 
         return cleaned
     }
 }
-
