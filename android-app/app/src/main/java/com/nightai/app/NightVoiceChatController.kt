@@ -1,12 +1,12 @@
 package com.nightai.app
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.CancellationException
 
 class NightVoiceChatController(
     context: Context,
@@ -25,11 +25,9 @@ class NightVoiceChatController(
 
     private val voiceManager = NightVoiceManager(
         context = context,
-
         onSpeechResult = { recognizedText ->
             handleRecognizedText(recognizedText)
         },
-
         onError = { error ->
             if (!isClosed) {
                 onVoiceError(error)
@@ -48,7 +46,6 @@ class NightVoiceChatController(
 
     fun stopListening() {
         if (isClosed) return
-
         voiceManager.stopListening()
     }
 
@@ -87,13 +84,11 @@ class NightVoiceChatController(
 
     fun stopSpeaking() {
         if (isClosed) return
-
         voiceManager.stopSpeaking()
     }
 
     fun cancelListening() {
         if (isClosed) return
-
         voiceManager.cancelListening()
     }
 
@@ -101,7 +96,7 @@ class NightVoiceChatController(
         if (isClosed) return
 
         isClosed = true
-        voiceManager.shutdown()
         scope.cancel()
+        voiceManager.shutdown()
     }
 }
