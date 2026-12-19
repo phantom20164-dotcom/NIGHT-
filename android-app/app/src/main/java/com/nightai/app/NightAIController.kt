@@ -1,5 +1,7 @@
 package com.nightai.app
 
+import kotlinx.coroutines.CancellationException
+
 class NightAIController(
     private val commandRouter: NightCommandRouter,
     private val hybridEngine: NightHybridEngine,
@@ -18,7 +20,10 @@ class NightAIController(
         }
 
         return try {
-            val route = commandRouter.route(userMessage)
+
+            val route = commandRouter.route(
+                userMessage.trim()
+            )
 
             val result = hybridEngine.generate(
                 prompt = route.prompt,
@@ -27,23 +32,42 @@ class NightAIController(
 
             if (!result.success) {
                 return responseFormatter.formatError(
-                    result.error ?: "अभी जवाब उपलब्ध नहीं है।"
+                    result.error
+                        ?: "अभी जवाब उपलब्ध नहीं है।"
+                )
+            }
+
+            if (result.response.isBlank()) {
+                return responseFormatter.formatError(
+                    "AI से खाली जवाब मिला।"
                 )
             }
 
             responseFormatter.format(
-                message = result.response,
+                message = result.response.trim(),
                 type = NightResponseType.GENERAL,
                 title = when (result.source) {
-                    NightActiveSource.ONLINE -> "NIGHT AI · Online"
-                    NightActiveSource.OFFLINE -> "NIGHT AI · Offline"
-                    NightActiveSource.NONE -> "NIGHT AI"
+
+                    NightActiveSource.ONLINE ->
+                        "NIGHT AI · Online"
+
+                    NightActiveSource.OFFLINE ->
+                        "NIGHT AI · Offline"
+
+                    NightActiveSource.NONE ->
+                        "NIGHT AI"
                 }
             )
 
-        } catch (exception: Exception) {
+        } catch (e: CancellationException) {
+
+            throw e
+
+        } catch (e: Exception) {
+
             responseFormatter.formatError(
-                exception.message ?: "एक अनजान समस्या हुई।"
+                e.message
+                    ?: "एक अनजान समस्या हुई।"
             )
         }
     }
@@ -60,4 +84,3 @@ class NightAIController(
         return hybridEngine.getOfflineStatus()
     }
 }
-
