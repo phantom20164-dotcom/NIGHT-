@@ -1,7 +1,7 @@
-
 package com.nightai.app
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -33,7 +33,9 @@ class NightChatCoordinator(context: Context) {
 
     private var loadedModelName: String? = null
 
-    suspend fun sendMessage(message: String): NightChatReply {
+    suspend fun sendMessage(
+        message: String
+    ): NightChatReply {
 
         val input = message.trim()
 
@@ -41,13 +43,15 @@ class NightChatCoordinator(context: Context) {
             "Message cannot be empty."
         }
 
-        // 1. Try Online AI first.
+        // Online AI first
         if (Config.isReady(appContext)) {
             try {
+
                 val history = NightData.getLog(13)
                     .dropLast(1)
                     .takeLast(12)
                     .mapNotNull { (who, text) ->
+
                         when (who) {
                             "u" -> "user" to text
                             "n" -> "assistant" to text
@@ -64,25 +68,26 @@ class NightChatCoordinator(context: Context) {
                     )
                 }
 
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
-                // Continue to Offline AI.
+                // Continue to existing offline fallback.
             }
         }
 
-        // 2. Try the installed LiteRT Offline Model.
+        // Local AI fallback
         val localAnswer = try {
+
             offlineMutex.withLock {
 
-                val availableModels =
-                    modelManager.listModels()
-                        .filter {
-                            it.status == NightModelStatus.AVAILABLE
-                        }
-                        .sortedByDescending {
-                            it.sizeBytes
-                        }
-
-                val model = availableModels.firstOrNull()
+                val model = modelManager.listModels()
+                    .filter {
+                        it.status == NightModelStatus.AVAILABLE
+                    }
+                    .sortedByDescending {
+                        it.sizeBytes
+                    }
+                    .firstOrNull()
 
                 if (model == null) {
                     null
@@ -92,20 +97,25 @@ class NightChatCoordinator(context: Context) {
                         !offlineEngine.isReady() ||
                         loadedModelName != model.name
                     ) {
+
                         val status =
                             offlineEngine.initialize(model.name)
 
-                        if (
-                            status ==
-                            NightOfflineEngineStatus.READY
-                        ) {
-                            loadedModelName = model.name
-                        } else {
-                            loadedModelName = null
-                        }
+                        loadedModelName =
+                            if (
+                                status ==
+                                NightOfflineEngineStatus.READY
+                            ) {
+                                model.name
+                            } else {
+                                null
+                            }
                     }
 
-                    if (offlineEngine.isReady()) {
+                    if (
+                        offlineEngine.isReady() &&
+                        loadedModelName == model.name
+                    ) {
 
                         val result =
                             offlineEngine.generateResponse(
@@ -125,6 +135,8 @@ class NightChatCoordinator(context: Context) {
                 }
             }
 
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -136,9 +148,13 @@ class NightChatCoordinator(context: Context) {
             )
         }
 
-        // 3. Last fallback: existing rule-based Offline Assistant.
+        // Existing basic offline assistant
         val fallbackAnswer = try {
+
             offline.reply(input)
+
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             "अभी जवाब नहीं मिल पाया। कृपया दोबारा कोशिश करें।"
         }
@@ -150,13 +166,17 @@ class NightChatCoordinator(context: Context) {
     }
 
     suspend fun shutdown() {
+
         offlineMutex.withLock {
+
             try {
                 offlineEngine.shutdown()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
+            } finally {
+                loadedModelName = null
             }
-
-            loadedModelName = null
         }
     }
 }
