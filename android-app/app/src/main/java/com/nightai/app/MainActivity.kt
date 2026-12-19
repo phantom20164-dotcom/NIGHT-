@@ -349,10 +349,12 @@ class MainActivity : ComponentActivity() {
                         )
                     )
                 }
+                                    )
+                }
 
                 drawCircle(
                     main.copy(alpha = 0.22f),
-                                        radius = r * 0.30f
+                    radius = r * 0.30f
                 )
 
                 drawCircle(
@@ -481,7 +483,7 @@ class MainActivity : ComponentActivity() {
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(scroll),
-                Arrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 log.forEach { (who, text) ->
                     when (who) {
