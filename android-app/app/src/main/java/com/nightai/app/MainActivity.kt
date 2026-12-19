@@ -1,3 +1,4 @@
+
 package com.nightai.app
 
 import android.Manifest
@@ -349,9 +350,7 @@ class MainActivity : ComponentActivity() {
                         )
                     )
                 }
-                                    )
-                }
-
+                
                 drawCircle(
                     main.copy(alpha = 0.22f),
                     radius = r * 0.30f
