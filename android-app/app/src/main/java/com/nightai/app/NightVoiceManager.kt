@@ -3,6 +3,7 @@ package com.nightai.app
 import android.content.Context
 import android.os.Bundle
 import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import java.util.Locale
@@ -51,14 +52,16 @@ class NightVoiceManager(
             )
 
             intent.putExtra(
-                android.speech.RecognizerIntent.EXTRA_LANGUAGE,
+                RecognizerIntent.EXTRA_LANGUAGE,
                 languageTag
             )
 
             recognizer.startListening(intent)
 
         } catch (e: Exception) {
-            onError(e.message ?: "आवाज़ सुनने में समस्या हुई।")
+            onError(
+                e.message ?: "आवाज़ सुनने में समस्या हुई।"
+            )
         }
     }
 
@@ -112,6 +115,8 @@ class NightVoiceManager(
     }
 
     fun shutdown() {
+        if (closed) return
+
         closed = true
 
         speechRecognizer?.destroy()
