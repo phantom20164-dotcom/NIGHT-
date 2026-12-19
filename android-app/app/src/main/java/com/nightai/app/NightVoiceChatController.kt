@@ -1,4 +1,3 @@
-
 package com.nightai.app
 
 import android.content.Context
@@ -7,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 class NightVoiceChatController(
     context: Context,
@@ -25,9 +25,11 @@ class NightVoiceChatController(
 
     private val voiceManager = NightVoiceManager(
         context = context,
+
         onSpeechResult = { recognizedText ->
             handleRecognizedText(recognizedText)
         },
+
         onError = { error ->
             if (!isClosed) {
                 onVoiceError(error)
@@ -35,7 +37,9 @@ class NightVoiceChatController(
         }
     )
 
-    fun startVoiceChat(languageTag: String = "hi-IN") {
+    fun startVoiceChat(
+        languageTag: String = "hi-IN"
+    ) {
         if (isClosed) return
 
         voiceLanguageTag = languageTag
@@ -43,9 +47,9 @@ class NightVoiceChatController(
     }
 
     fun stopListening() {
-        if (!isClosed) {
-            voiceManager.stopListening()
-        }
+        if (isClosed) return
+
+        voiceManager.stopListening()
     }
 
     private fun handleRecognizedText(text: String) {
@@ -67,11 +71,14 @@ class NightVoiceChatController(
                         languageTag = voiceLanguageTag
                     )
                 }
-            } catch (exception: Exception) {
+
+            } catch (e: CancellationException) {
+                throw e
+
+            } catch (e: Exception) {
                 if (!isClosed) {
                     onVoiceError(
-                        exception.message
-                            ?: "Voice chat में समस्या हुई।"
+                        e.message ?: "Voice chat में समस्या हुई।"
                     )
                 }
             }
@@ -79,15 +86,15 @@ class NightVoiceChatController(
     }
 
     fun stopSpeaking() {
-        if (!isClosed) {
-            voiceManager.stopSpeaking()
-        }
+        if (isClosed) return
+
+        voiceManager.stopSpeaking()
     }
 
     fun cancelListening() {
-        if (!isClosed) {
-            voiceManager.cancelListening()
-        }
+        if (isClosed) return
+
+        voiceManager.cancelListening()
     }
 
     fun shutdown() {
