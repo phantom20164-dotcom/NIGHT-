@@ -27,14 +27,11 @@ class NightHybridEngine(
     private val networkManager: NightNetworkManager
 ) {
 
-    @Volatile
-    private var selectedMode = NightAIMode.ONLINE
-
     fun setMode(mode: NightAIMode) {
-        selectedMode = NightAIMode.ONLINE
+        // Online-only mode.
     }
 
-    fun getMode(): NightAIMode = selectedMode
+    fun getMode(): NightAIMode = NightAIMode.ONLINE
 
     suspend fun generate(
         prompt: String,
@@ -45,25 +42,14 @@ class NightHybridEngine(
             return failure("कृपया अपना सवाल लिखें।")
         }
 
-        val connected = try {
-            networkManager.isInternetAvailable()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            false
-        }
-
-        if (!connected) {
-            return failure(
-                "Internet connection नहीं है। " +
-                "NIGHT AI के लिए internet चालू करें।"
-            )
-        }
-
         return try {
-            val result = onlineEngine.sendPrompt(prompt)
+            val result = onlineEngine.sendPrompt(
+                prompt.trim()
+            )
 
-            if (result.success && result.response.isNotBlank()) {
+            if (result.success &&
+                result.response.isNotBlank()
+            ) {
                 NightHybridResult(
                     success = true,
                     response = result.response.trim(),
@@ -71,20 +57,24 @@ class NightHybridEngine(
                 )
             } else {
                 failure(
-                    result.error ?: "Online AI से जवाब नहीं मिला।"
+                    result.error
+                        ?: "Online AI से जवाब नहीं मिला।"
                 )
             }
 
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             failure(
-                "Online server से connection नहीं हो पाया।"
+                e.message
+                    ?: "Online AI connection failed."
             )
         }
     }
 
-    private fun failure(message: String): NightHybridResult {
+    private fun failure(
+        message: String
+    ): NightHybridResult {
         return NightHybridResult(
             success = false,
             response = "",
