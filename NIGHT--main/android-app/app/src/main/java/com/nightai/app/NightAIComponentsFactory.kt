@@ -1,4 +1,3 @@
-
 package com.nightai.app
 
 import android.content.Context
@@ -17,6 +16,7 @@ data class NightAIComponents(
 
 object NightAIComponentsFactory {
 
+    @Suppress("UNUSED_PARAMETER")
     suspend fun create(
         context: Context,
         modelFileName: String? = null,
@@ -27,18 +27,8 @@ object NightAIComponentsFactory {
 
         val appContext = context.applicationContext
 
-        val modelManager = NightOfflineModelManager(appContext)
+        // Offline model initialization disabled.
         val offlineEngine = NightOfflineEngine(appContext)
-
-        val selectedModel = modelFileName
-            ?: modelManager.listModels()
-                .firstOrNull {
-                    it.status == NightModelStatus.AVAILABLE
-                }?.name
-
-        if (!selectedModel.isNullOrBlank()) {
-            offlineEngine.initialize(selectedModel)
-        }
 
         val serverUrl = Config.serverUrl(appContext)
             .trim()
@@ -62,6 +52,8 @@ object NightAIComponentsFactory {
             offlineEngine,
             networkManager
         )
+
+        hybridEngine.setMode(NightAIMode.ONLINE)
 
         val aiController = NightAIController(
             NightCommandRouter(),
