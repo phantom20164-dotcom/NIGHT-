@@ -1,4 +1,3 @@
-
 package com.nightai.app
 
 import android.Manifest
@@ -79,11 +78,17 @@ class MainActivity : ComponentActivity() {
     internal var dataMsg by mutableStateOf("")
     internal var settingsMsg by mutableStateOf("")
 
+    private lateinit var modelPicker: NightModelPicker
+
     internal val reqExport = 901
     internal val reqImport = 902
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        modelPicker = NightModelPicker(this) { message ->
+            settingsMsg = message
+        }
 
         NightData.init(this)
         NightBus.onLine = { chatTick++ }
@@ -347,7 +352,7 @@ class MainActivity : ComponentActivity() {
 
                 drawCircle(
                     main.copy(alpha = 0.22f),
-                    radius = r * 0.30f
+                                        radius = r * 0.30f
                 )
 
                 drawCircle(
@@ -398,7 +403,7 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-    
+
     // CHAT SCREEN
 
     @Composable
@@ -476,7 +481,7 @@ class MainActivity : ComponentActivity() {
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(scroll),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                Arrangement = Arrangement.spacedBy(10.dp)
             ) {
                 log.forEach { (who, text) ->
                     when (who) {
@@ -634,6 +639,10 @@ class MainActivity : ComponentActivity() {
         ) {
 
             Title("सेटिंग")
+
+            Btn("Offline AI Model Import") {
+                modelPicker.open()
+            }
 
             MaterialTheme(
                 colorScheme = darkColorScheme()
