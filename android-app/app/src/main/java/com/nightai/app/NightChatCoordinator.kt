@@ -2,8 +2,6 @@ package com.nightai.app
 
 import android.content.Context
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 enum class NightChatSource {
     ONLINE,
@@ -18,20 +16,7 @@ data class NightChatReply(
 class NightChatCoordinator(context: Context) {
 
     private val appContext = context.applicationContext
-
     private val api = NightApi(appContext)
-
-    private val offline = OfflineAssistant(appContext)
-
-    private val modelManager =
-        NightOfflineModelManager(appContext)
-
-    private val offlineEngine =
-        NightOfflineEngine(appContext)
-
-    private val offlineMutex = Mutex()
-
-    private var loadedModelName: String? = null
 
     suspend fun sendMessage(
         message: String
@@ -43,140 +28,40 @@ class NightChatCoordinator(context: Context) {
             "Message cannot be empty."
         }
 
-        // Online AI first
-        if (Config.isReady(appContext)) {
-            try {
-
-                val history = NightData.getLog(13)
-                    .dropLast(1)
-                    .takeLast(12)
-                    .mapNotNull { (who, text) ->
-
-                        when (who) {
-                            "u" -> "user" to text
-                            "n" -> "assistant" to text
-                            else -> null
-                        }
-                    }
-
-                val result = api.chat(input, history)
-
-                if (result.reply.isNotBlank()) {
-                    return NightChatReply(
-                        message = result.reply.trim(),
-                        source = NightChatSource.ONLINE
-                    )
-                }
-
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Continue to existing offline fallback.
-            }
+        check(Config.isReady(appContext)) {
+            "Online AI की API settings उपलब्ध नहीं हैं।"
         }
 
-        // Local AI fallback
-        val localAnswer = try {
-
-            offlineMutex.withLock {
-
-                val model = modelManager.listModels()
-                    .filter {
-                        it.status == NightModelStatus.AVAILABLE
-                    }
-                    .sortedByDescending {
-                        it.sizeBytes
-                    }
-                    .firstOrNull()
-
-                if (model == null) {
-                    null
-                } else {
-
-                    if (
-                        !offlineEngine.isReady() ||
-                        loadedModelName != model.name
-                    ) {
-
-                        val status =
-                            offlineEngine.initialize(model.name)
-
-                        loadedModelName =
-                            if (
-                                status ==
-                                NightOfflineEngineStatus.READY
-                            ) {
-                                model.name
-                            } else {
-                                null
-                            }
-                    }
-
-                    if (
-                        offlineEngine.isReady() &&
-                        loadedModelName == model.name
-                    ) {
-
-                        val result =
-                            offlineEngine.generateResponse(
-                                prompt = input,
-                                maxTokens = 512
-                            )
-
-                        if (result.success) {
-                            result.response
-                        } else {
-                            null
-                        }
-
-                    } else {
-                        null
-                    }
+        val history = NightData.getLog(13)
+            .dropLast(1)
+            .takeLast(12)
+            .mapNotNull { (who, text) ->
+                when (who) {
+                    "u" -> "user" to text
+                    "n" -> "assistant" to text
+                    else -> null
                 }
             }
 
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
-        }
+        try {
+            val result = api.chat(input, history)
+            val reply = result.reply.trim()
 
-        if (!localAnswer.isNullOrBlank()) {
+            check(reply.isNotBlank()) {
+                "Online AI से खाली जवाब मिला।"
+            }
+
             return NightChatReply(
-                message = localAnswer.trim(),
-                source = NightChatSource.OFFLINE
+                message = reply,
+                source = NightChatSource.ONLINE
             )
-        }
-
-        // Existing basic offline assistant
-        val fallbackAnswer = try {
-
-            offline.reply(input)
 
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            "अभी जवाब नहीं मिल पाया। कृपया दोबारा कोशिश करें।"
         }
-
-        return NightChatReply(
-            message = fallbackAnswer,
-            source = NightChatSource.OFFLINE
-        )
     }
 
     suspend fun shutdown() {
-
-        offlineMutex.withLock {
-
-            try {
-                offlineEngine.shutdown()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            } finally {
-                loadedModelName = null
-            }
-        }
+        // No offline model to shut down.
     }
 }
