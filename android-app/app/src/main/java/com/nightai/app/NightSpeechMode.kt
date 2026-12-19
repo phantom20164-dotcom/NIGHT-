@@ -1,4 +1,3 @@
-
 package com.nightai.app
 
 import android.content.Context
@@ -23,10 +22,6 @@ internal object NightSpeechMode {
 
         return try {
 
-            if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-                return null
-            }
-
             if (
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
@@ -39,6 +34,11 @@ internal object NightSpeechMode {
                         mode = Mode.OFFLINE
                     )
                 } catch (_: Exception) {
+
+                    if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+                        return null
+                    }
+
                     Selection(
                         recognizer =
                             SpeechRecognizer.createSpeechRecognizer(context),
@@ -47,6 +47,10 @@ internal object NightSpeechMode {
                 }
 
             } else {
+
+                if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+                    return null
+                }
 
                 Selection(
                     recognizer =
@@ -106,3 +110,4 @@ internal object NightSpeechMode {
         }
     }
 }
+ 
