@@ -1,3 +1,4 @@
+
 package com.nightai.app
 
 import android.content.Context
@@ -19,14 +20,16 @@ data class NightModelInfo(
 
 class NightOfflineModelManager(context: Context) {
 
-    private val storageManager =
-        NightOfflineStorageManager(context.applicationContext)
+    private val appContext = context.applicationContext
 
-    private val modelDirectory =
-        File(storageManager.getModelDirectory())
+    // Same folder used by NightOfflineStorageManager.
+    private val modelDirectory: File =
+        File(appContext.filesDir, "night_offline/models")
 
     init {
-        modelDirectory.mkdirs()
+        if (!modelDirectory.exists()) {
+            modelDirectory.mkdirs()
+        }
     }
 
     fun getModelDirectory(): File {
@@ -52,16 +55,24 @@ class NightOfflineModelManager(context: Context) {
 
         val file = File(modelDirectory, safeName)
 
+        if (!file.exists() || !file.isFile) {
+            return NightModelInfo(
+                name = safeName,
+                filePath = file.absolutePath,
+                sizeBytes = 0L,
+                status = NightModelStatus.MISSING
+            )
+        }
+
         return NightModelInfo(
-            name = safeName,
+            name = file.name,
             filePath = file.absolutePath,
-            sizeBytes = if (file.isFile) file.length() else 0L,
+            sizeBytes = file.length(),
             status = validateModelFile(file)
         )
     }
 
     fun validateModelFile(file: File): NightModelStatus {
-
         if (!file.exists()) {
             return NightModelStatus.MISSING
         }
@@ -71,7 +82,7 @@ class NightOfflineModelManager(context: Context) {
         }
 
         return if (
-            file.extension.equals("litertlm", true)
+            file.extension.equals("litertlm", ignoreCase = true)
         ) {
             NightModelStatus.AVAILABLE
         } else {
@@ -94,16 +105,20 @@ class NightOfflineModelManager(context: Context) {
     }
 
     fun deleteModel(fileName: String): Boolean {
-
         val safeName = safeFileName(fileName)
             ?: return false
 
         val file = File(modelDirectory, safeName)
 
-        return file.isFile && file.delete()
+        return file.exists() &&
+            file.isFile &&
+            file.delete()
     }
 
     fun getModelStatus(): NightModelStatus {
+        if (!modelDirectory.exists()) {
+            return NightModelStatus.NOT_INSTALLED
+        }
 
         return if (hasAvailableModel()) {
             NightModelStatus.AVAILABLE
@@ -113,14 +128,11 @@ class NightOfflineModelManager(context: Context) {
     }
 
     private fun safeFileName(name: String): String? {
-
         val cleaned = name.trim()
 
         if (cleaned.isBlank()) return null
+        if (cleaned.contains("/") || cleaned.contains("\\")) return null
         if (cleaned == "." || cleaned == "..") return null
-        if (cleaned.contains("/")) return null
-        if (cleaned.contains("\\")) return null
-        if (cleaned.contains(":")) return null
 
         return cleaned
     }
