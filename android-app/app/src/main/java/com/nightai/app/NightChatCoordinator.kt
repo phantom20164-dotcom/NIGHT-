@@ -7,8 +7,7 @@ import kotlinx.coroutines.sync.withLock
 
 enum class NightChatSource {
     ONLINE,
-    OFFLINE,
-    OFFLINE_BASIC
+    OFFLINE
 }
 
 data class NightChatReply(
@@ -21,6 +20,7 @@ class NightChatCoordinator(context: Context) {
     private val appContext = context.applicationContext
 
     private val api = NightApi(appContext)
+
     private val offline = OfflineAssistant(appContext)
 
     private val modelManager =
@@ -29,27 +29,12 @@ class NightChatCoordinator(context: Context) {
     private val offlineEngine =
         NightOfflineEngine(appContext)
 
-    private val engineMutex = Mutex()
+    private val offlineMutex = Mutex()
 
-    private suspend fun prepareOfflineEngine(): Boolean {
-        return engineMutex.withLock {
-            if (offlineEngine.isReady()) {
-                return@withLock true
-            }
-
-            val model = modelManager.listModels()
-                .firstOrNull {
-                    it.status == NightModelStatus.AVAILABLE
-                }
-                ?: return@withLock false
-
-            val status = offlineEngine.initialize(model.name)
-
-            status == NightOfflineEngineStatus.READY
-        }
-    }
+    private var loadedModelName: String? = null
 
     suspend fun sendMessage(message: String): NightChatReply {
+
         val input = message.trim()
 
         require(input.isNotBlank()) {
@@ -74,48 +59,104 @@ class NightChatCoordinator(context: Context) {
 
                 if (result.reply.isNotBlank()) {
                     return NightChatReply(
-                        message = result.reply,
+                        message = result.reply.trim(),
                         source = NightChatSource.ONLINE
                     )
                 }
+
             } catch (_: Exception) {
                 // Continue to Offline AI.
             }
         }
 
-        // 2. Try the installed Offline AI model.
-        try {
-            val ready = prepareOfflineEngine()
+        // 2. Try the installed LiteRT Offline Model.
+        val localAnswer = try {
+            offlineMutex.withLock {
 
-            if (ready) {
-                val result = engineMutex.withLock {
-                    offlineEngine.generateResponse(
-                        prompt = input,
-                        maxTokens = 512
-                    )
-                }
+                val availableModels =
+                    modelManager.listModels()
+                        .filter {
+                            it.status == NightModelStatus.AVAILABLE
+                        }
+                        .sortedByDescending {
+                            it.sizeBytes
+                        }
 
-                if (result.success && result.response.isNotBlank()) {
-                    return NightChatReply(
-                        message = result.response,
-                        source = NightChatSource.OFFLINE
-                    )
+                val model = availableModels.firstOrNull()
+
+                if (model == null) {
+                    null
+                } else {
+
+                    if (
+                        !offlineEngine.isReady() ||
+                        loadedModelName != model.name
+                    ) {
+                        val status =
+                            offlineEngine.initialize(model.name)
+
+                        if (
+                            status ==
+                            NightOfflineEngineStatus.READY
+                        ) {
+                            loadedModelName = model.name
+                        } else {
+                            loadedModelName = null
+                        }
+                    }
+
+                    if (offlineEngine.isReady()) {
+
+                        val result =
+                            offlineEngine.generateResponse(
+                                prompt = input,
+                                maxTokens = 512
+                            )
+
+                        if (result.success) {
+                            result.response
+                        } else {
+                            null
+                        }
+
+                    } else {
+                        null
+                    }
                 }
             }
+
         } catch (_: Exception) {
-            // Continue to basic offline assistant.
+            null
         }
 
-        // 3. Last fallback: basic offline assistant.
+        if (!localAnswer.isNullOrBlank()) {
+            return NightChatReply(
+                message = localAnswer.trim(),
+                source = NightChatSource.OFFLINE
+            )
+        }
+
+        // 3. Last fallback: existing rule-based Offline Assistant.
+        val fallbackAnswer = try {
+            offline.reply(input)
+        } catch (_: Exception) {
+            "अभी जवाब नहीं मिल पाया। कृपया दोबारा कोशिश करें।"
+        }
+
         return NightChatReply(
-            message = offline.reply(input),
-            source = NightChatSource.OFFLINE_BASIC
+            message = fallbackAnswer,
+            source = NightChatSource.OFFLINE
         )
     }
 
     suspend fun shutdown() {
-        engineMutex.withLock {
-            offlineEngine.shutdown()
+        offlineMutex.withLock {
+            try {
+                offlineEngine.shutdown()
+            } catch (_: Exception) {
+            }
+
+            loadedModelName = null
         }
     }
 }
