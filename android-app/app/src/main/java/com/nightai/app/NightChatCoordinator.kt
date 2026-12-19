@@ -7,7 +7,8 @@ import kotlinx.coroutines.sync.withLock
 
 enum class NightChatSource {
     ONLINE,
-    OFFLINE
+    OFFLINE,
+    OFFLINE_BASIC
 }
 
 data class NightChatReply(
@@ -20,7 +21,6 @@ class NightChatCoordinator(context: Context) {
     private val appContext = context.applicationContext
 
     private val api = NightApi(appContext)
-
     private val offline = OfflineAssistant(appContext)
 
     private val modelManager =
@@ -29,194 +29,93 @@ class NightChatCoordinator(context: Context) {
     private val offlineEngine =
         NightOfflineEngine(appContext)
 
-    private val modelMutex = Mutex()
+    private val engineMutex = Mutex()
 
-    @Volatile
-    private var initializedModelName: String? = null
+    private suspend fun prepareOfflineEngine(): Boolean {
+        return engineMutex.withLock {
+            if (offlineEngine.isReady()) {
+                return@withLock true
+            }
+
+            val model = modelManager.listModels()
+                .firstOrNull {
+                    it.status == NightModelStatus.AVAILABLE
+                }
+                ?: return@withLock false
+
+            val status = offlineEngine.initialize(model.name)
+
+            status == NightOfflineEngineStatus.READY
+        }
+    }
 
     suspend fun sendMessage(message: String): NightChatReply {
-
         val input = message.trim()
 
         require(input.isNotBlank()) {
             "Message cannot be empty."
         }
 
-        // 1. Prepare conversation history.
-        val history = NightData.getLog(13)
-            .dropLast(1)
-            .takeLast(12)
-            .mapNotNull { (who, text) ->
-                when (who) {
-                    "u" -> "user" to text
-                    "n" -> "assistant" to text
-                    else -> null
-                }
-            }
-
-        // 2. Try online AI first.
+        // 1. Try Online AI first.
         if (Config.isReady(appContext)) {
             try {
+                val history = NightData.getLog(13)
+                    .dropLast(1)
+                    .takeLast(12)
+                    .mapNotNull { (who, text) ->
+                        when (who) {
+                            "u" -> "user" to text
+                            "n" -> "assistant" to text
+                            else -> null
+                        }
+                    }
+
                 val result = api.chat(input, history)
 
                 if (result.reply.isNotBlank()) {
                     return NightChatReply(
-                        message = result.reply.trim(),
+                        message = result.reply,
                         source = NightChatSource.ONLINE
                     )
                 }
             } catch (_: Exception) {
-                // Continue with local AI.
+                // Continue to Offline AI.
             }
         }
 
-        // 3. Try the installed offline language model.
-        val localAnswer = tryOfflineModel(
-            input,
-            history
-        )
+        // 2. Try the installed Offline AI model.
+        try {
+            val ready = prepareOfflineEngine()
 
-        if (!localAnswer.isNullOrBlank()) {
-            return NightChatReply(
-                message = localAnswer,
-                source = NightChatSource.OFFLINE
-            )
+            if (ready) {
+                val result = engineMutex.withLock {
+                    offlineEngine.generateResponse(
+                        prompt = input,
+                        maxTokens = 512
+                    )
+                }
+
+                if (result.success && result.response.isNotBlank()) {
+                    return NightChatReply(
+                        message = result.response,
+                        source = NightChatSource.OFFLINE
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            // Continue to basic offline assistant.
         }
 
-        // 4. Use the existing offline assistant as fallback.
+        // 3. Last fallback: basic offline assistant.
         return NightChatReply(
             message = offline.reply(input),
-            source = NightChatSource.OFFLINE
+            source = NightChatSource.OFFLINE_BASIC
         )
-    }
-
-    private suspend fun tryOfflineModel(
-        input: String,
-        history: List<Pair<String, String>>
-    ): String? {
-
-        return modelMutex.withLock {
-
-            try {
-
-                val model = modelManager.listModels()
-                    .firstOrNull {
-                        it.status == NightModelStatus.AVAILABLE
-                    }
-                    ?: return@withLock null
-
-                // Initialize only when necessary.
-                if (
-                    !offlineEngine.isReady() ||
-                    initializedModelName != model.name
-                ) {
-
-                    offlineEngine.shutdown()
-
-                    val status = offlineEngine.initialize(
-                        model.name
-                    )
-
-                    if (
-                        status != NightOfflineEngineStatus.READY
-                    ) {
-                        initializedModelName = null
-                        return@withLock null
-                    }
-
-                    initializedModelName = model.name
-                }
-
-                // Give the local model conversation context.
-                val prompt = buildPrompt(
-                    input,
-                    history
-                )
-
-                val result = offlineEngine.generateResponse(
-                    prompt = prompt,
-                    maxTokens = 512
-                )
-
-                if (!result.success) {
-                    return@withLock null
-                }
-
-                cleanResponse(result.response)
-
-            } catch (_: Exception) {
-                initializedModelName = null
-                null
-            }
-        }
-    }
-
-    private fun buildPrompt(
-        input: String,
-        history: List<Pair<String, String>>
-    ): String {
-
-        val conversation = history
-            .takeLast(10)
-            .joinToString("\n") { (role, text) ->
-
-                val speaker = if (role == "user") {
-                    "User"
-                } else {
-                    "NIGHT"
-                }
-
-                "$speaker: $text"
-            }
-
-        return """
-            You are NIGHT AI, a helpful conversational AI assistant.
-
-            Rules:
-            1. Understand the user's complete message.
-            2. Reply naturally and clearly.
-            3. Use the same language as the user.
-            4. Prefer Hindi when the user speaks Hindi.
-            5. Remember the context provided in this conversation.
-            6. Answer the actual question instead of giving unrelated replies.
-            7. Never invent facts or claim that you accessed information
-               that is not available.
-            8. Keep simple answers short.
-            9. Explain complicated questions step by step.
-            10. If information is uncertain, explain the uncertainty.
-
-            Previous conversation:
-            $conversation
-
-            User: $input
-
-            NIGHT:
-        """.trimIndent()
-    }
-
-    private fun cleanResponse(raw: String): String? {
-
-        val answer = raw.trim()
-            .removePrefix("NIGHT:")
-            .removePrefix("Assistant:")
-            .trim()
-
-        if (answer.isBlank()) return null
-
-        if (
-            answer.equals("NIGHT:", ignoreCase = true) ||
-            answer.equals("Assistant:", ignoreCase = true)
-        ) {
-            return null
-        }
-
-        return answer
     }
 
     suspend fun shutdown() {
-        modelMutex.withLock {
+        engineMutex.withLock {
             offlineEngine.shutdown()
-            initializedModelName = null
         }
     }
 }
