@@ -1,8 +1,10 @@
-
 package com.nightai.app
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -30,7 +32,7 @@ class NightOnlineEngine(
             return@withContext NightOnlineResult(
                 false,
                 "",
-                "Prompt cannot be empty."
+                "कृपया अपना सवाल लिखें।"
             )
         }
 
@@ -38,7 +40,7 @@ class NightOnlineEngine(
             return@withContext NightOnlineResult(
                 false,
                 "",
-                "A secure HTTPS endpoint is required."
+                "HTTPS server URL सेट करें।"
             )
         }
 
@@ -46,13 +48,25 @@ class NightOnlineEngine(
 
         try {
             val url = URL(config.endpoint)
-            connection = (url.openConnection() as HttpURLConnection).apply {
+
+            connection = (
+                url.openConnection() as HttpURLConnection
+            ).apply {
                 requestMethod = "POST"
                 connectTimeout = 15000
-                readTimeout = 30000
+                readTimeout = 60000
                 doOutput = true
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("Accept", "application/json")
+                instanceFollowRedirects = false
+
+                setRequestProperty(
+                    "Content-Type",
+                    "application/json"
+                )
+
+                setRequestProperty(
+                    "Accept",
+                    "application/json"
+                )
 
                 if (config.apiKey.isNotBlank()) {
                     setRequestProperty(
@@ -70,72 +84,92 @@ class NightOnlineEngine(
 
             val statusCode = connection.responseCode
 
-            val stream = if (statusCode in 200..299) {
-                connection.inputStream
-            } else {
-                connection.errorStream
-            }
-
-            val responseText = stream?.bufferedReader()?.use {
-                it.readText()
-            }.orEmpty()
-
             if (statusCode !in 200..299) {
-                NightOnlineResult(
-                    success = false,
-                    response = "",
-                    error = "Online service returned HTTP $statusCode."
-                )
-            } else {
-                NightOnlineResult(
-                    success = true,
-                    response = responseText
+                return@withContext NightOnlineResult(
+                    false,
+                    "",
+                    "Server error: HTTP $statusCode"
                 )
             }
 
-        } catch (exception: Exception) {
+            val responseText = connection.inputStream
+                .bufferedReader()
+                .use { it.readText() }
+
+            val json = JSONObject(responseText)
+
+            val answer = extractAnswer(json)
+
+            if (answer.isBlank()) {
+                NightOnlineResult(
+                    false,
+                    "",
+                    "AI से खाली जवाब मिला।"
+                )
+            } else {
+                NightOnlineResult(
+                    true,
+                    answer
+                )
+            }
+
+        } catch (e: CancellationException) {
+            throw e
+
+        } catch (e: Exception) {
             NightOnlineResult(
-                success = false,
-                response = "",
-                error = exception.message ?: "Online request failed."
+                false,
+                "",
+                "Online AI connection failed: " +
+                    (e.message ?: "Unknown error")
             )
+
         } finally {
             connection?.disconnect()
         }
     }
 
-    private fun buildRequestBody(prompt: String): String {
-        return """
-            {
-              "model": "${escapeJson(config.model)}",
-              "messages": [
-                {
-                  "role": "user",
-                  "content": "${escapeJson(prompt)}"
-                }
-              ]
-            }
-        """.trimIndent()
+    private fun buildRequestBody(
+        prompt: String
+    ): String {
+
+        val message = JSONObject()
+            .put("role", "user")
+            .put("content", prompt)
+
+        val messages = JSONArray()
+            .put(message)
+
+        return JSONObject()
+            .put("model", config.model)
+            .put("messages", messages)
+            .toString()
     }
 
-    private fun escapeJson(value: String): String {
-        return buildString {
-            value.forEach { char ->
-                when (char) {
-                    '\\' -> append("\\\\")
-                    '"' -> append("\\\"")
-                    '\n' -> append("\\n")
-                    '\r' -> append("\\r")
-                    '\t' -> append("\\t")
-                    else -> {
-                        if (char.code < 0x20) {
-                            append("\\u%04x".format(char.code))
-                        } else {
-                            append(char)
-                        }
-                    }
-                }
-            }
+    private fun extractAnswer(
+        json: JSONObject
+    ): String {
+
+        val choices = json.optJSONArray("choices")
+
+        val message = choices
+            ?.optJSONObject(0)
+            ?.optJSONObject("message")
+
+        val content = message
+            ?.optString("content")
+            .orEmpty()
+
+        if (content.isNotBlank()) {
+            return content.trim()
         }
+
+        val reply = json.optString("reply", "")
+
+        if (reply.isNotBlank()) {
+            return reply.trim()
+        }
+
+        return json.optString("response", "").trim()
     }
 }
